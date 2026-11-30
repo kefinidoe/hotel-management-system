@@ -35,6 +35,7 @@ type ReportExportData = {
     cancelledAccommodation?: number;
     accommodationSpent: number;
     restaurantSpent: number;
+    extraSharingSpent?: number;
     otherSpent: number;
     totalBilled: number;
     amountPaid: number;
@@ -100,6 +101,7 @@ type Sheet = { name: string; rows: CellValue[][]; widths: number[] };
 
 const TYPE_LABEL: Record<string, string> = {
   ROOM_CHARGE: "Room Charges",
+  EXTRA_SHARING: "Extra Sharing",
   RESTAURANT: "Restaurant",
   LAUNDRY: "Laundry",
   OTHER_SERVICE: "Other Services",
@@ -322,6 +324,7 @@ export function buildReportsWorkbook(data: ReportExportData) {
       "Cancelled Amount",
       "Accommodation Spend",
       "Restaurant Spend",
+      "Extra Sharing Spend",
       "Other Spend",
       "Total Spend",
       "Amount Paid",
@@ -347,6 +350,7 @@ export function buildReportsWorkbook(data: ReportExportData) {
       money(booking.cancelledAccommodation ?? 0),
       money(booking.accommodationSpent),
       money(booking.restaurantSpent),
+      money(booking.extraSharingSpent ?? 0),
       money(booking.otherSpent),
       money(booking.totalBilled),
       money(booking.amountPaid),
@@ -413,7 +417,7 @@ export function buildReportsWorkbook(data: ReportExportData) {
     {
       name: "Booking History",
       rows: bookingRows,
-      widths: [18, 24, 22, 14, 14, 14, 16, 18, 16, 16, 10, 10, 22, 20, 22, 20, 18, 18, 18, 18],
+      widths: [18, 24, 22, 14, 14, 14, 16, 18, 16, 16, 10, 10, 22, 20, 22, 20, 20, 18, 18, 18, 18],
     },
     {
       name: "Restaurant Sales",

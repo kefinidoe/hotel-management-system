@@ -42,6 +42,7 @@ type BookingRow = {
   cancelledAccommodation: number;
   accommodationSpent: number;
   restaurantSpent: number;
+  extraSharingSpent?: number;
   otherSpent: number;
   totalBilled: number;
   amountPaid: number;
@@ -304,6 +305,7 @@ export default function ReportsClient({ initialData }: { initialData: ReportData
                       <th>Status</th>
                       <th className="text-right">Booked</th>
                       <th className="text-right">Cancelled</th>
+                      <th className="text-right">Extra Sharing</th>
                       <th className="text-right">Total</th>
                       <th className="text-right">Paid</th>
                       <th className="text-right">Balance</th>
@@ -329,6 +331,7 @@ export default function ReportsClient({ initialData }: { initialData: ReportData
                         <td className={clsx("text-right font-bold text-xs", b.cancelledAccommodation > 0 ? "text-danger" : "text-text-muted opacity-40")}>
                           {formatMoney(b.cancelledAccommodation)}
                         </td>
+                        <td className="text-right font-medium text-xs text-teal-700">{formatMoney(b.extraSharingSpent ?? 0)}</td>
                         <td className="text-right font-black text-xs text-navy-900">{formatMoney(b.totalBilled)}</td>
                         <td className="text-right font-bold text-xs text-success">{formatMoney(b.amountPaid)}</td>
                         <td className={clsx("text-right font-black text-xs", b.balance > 0 ? "text-danger" : "text-success")}>

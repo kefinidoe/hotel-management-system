@@ -1,13 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { 
-  Users, 
-  LogIn, 
-  LogOut, 
-  BedDouble, 
-  Plus, 
-  AlertCircle 
+import { useRouter } from "next/navigation";
+import {
+  LogIn,
+  LogOut,
+  BedDouble,
+  Plus,
+  AlertCircle,
+  UserPlus,
 } from "lucide-react";
 import clsx from "clsx";
 import type { RoleName, RoomStatus } from "@prisma/client";
@@ -32,6 +33,8 @@ type ResRow = {
   paidAmount: number;
   balance: number;
   nightlyRateTotal: number;
+  extraSharingGuests?: number;
+  extraSharingTotal?: number;
 };
 
 type RoomRow = {
@@ -58,6 +61,7 @@ const TAB_ICONS = {
 
 export default function FrontDeskClient({
   currentUserRole,
+  extraSharingRate = 500,
   arrivals,
   departures,
   inHouse,
@@ -65,17 +69,23 @@ export default function FrontDeskClient({
   rooms,
 }: {
   currentUserRole: RoleName;
+  extraSharingRate?: number;
   arrivals: ResRow[];
   departures: ResRow[];
   inHouse: ResRow[];
   availableRoomsCount: number;
   rooms: RoomRow[];
 }) {
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<"arrivals" | "departures" | "inHouse">("arrivals");
   const [walkInOpen, setWalkInOpen] = useState(false);
   const [checkInReservation, setCheckInReservation] = useState<ResRow | null>(null);
   const [extendReservation, setExtendReservation] = useState<ResRow | null>(null);
-  const [openFolio, setOpenFolio] = useState<{ folioId: string; reservationId: string } | null>(null);
+  const [openFolio, setOpenFolio] = useState<{
+    folioId: string;
+    reservationId: string;
+    initialTab?: "folio" | "extraSharing" | "invoice";
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const canManageStays = hasRole(currentUserRole, ROLE_GROUPS.GUEST_STAYS);
@@ -88,7 +98,7 @@ export default function FrontDeskClient({
   }[activeTab];
 
   const refresh = () => {
-    window.location.reload();
+    router.refresh();
   };
 
   const EmptyIcon = TAB_ICONS[activeTab];
@@ -110,8 +120,8 @@ export default function FrontDeskClient({
         </div>
         <div className="flex items-center gap-3">
           <div className="bg-white border border-border rounded-xl px-4 py-2.5 shadow-sm flex items-center gap-3">
-             <div className="w-2.5 h-2.5 rounded-full bg-teal-500 shadow-[0_0_8px_rgba(28,152,158,0.5)] animate-pulse" />
-             <span className="text-sm font-bold text-navy-600">{availableRoomsCount} Rooms Available</span>
+            <div className="w-2.5 h-2.5 rounded-full bg-teal-500 shadow-[0_0_8px_rgba(28,152,158,0.5)] animate-pulse" />
+            <span className="text-sm font-bold text-navy-600">{availableRoomsCount} Rooms Available</span>
           </div>
           {canManageStays && (
             <button onClick={() => setWalkInOpen(true)} className="btn-teal">
@@ -133,11 +143,11 @@ export default function FrontDeskClient({
           return (
             <button
               key={t.id}
-              onClick={() => setActiveTab(t.id as any)}
+              onClick={() => setActiveTab(t.id as "arrivals" | "departures" | "inHouse")}
               className={clsx(
                 "flex-1 flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-bold transition-all duration-200",
-                active 
-                  ? `${t.activeBg} ${t.color} shadow-sm border border-border/40` 
+                active
+                  ? `${t.activeBg} ${t.color} shadow-sm border border-border/40`
                   : "text-text-secondary hover:bg-bg"
               )}
             >
@@ -167,6 +177,7 @@ export default function FrontDeskClient({
           const isDeparture = activeTab === "departures";
           const isArrival = activeTab === "arrivals";
           const isInHouse = activeTab === "inHouse";
+          const extraGuests = r.extraSharingGuests ?? 0;
 
           return (
             <div
@@ -179,13 +190,19 @@ export default function FrontDeskClient({
               <div className="flex items-start justify-between mb-4">
                 <div className="min-w-0">
                   <h3 className="font-bold text-lg leading-tight truncate text-navy-500">{r.guestName}</h3>
-                  <div className="flex items-center gap-2 mt-1.5">
+                  <div className="flex flex-wrap items-center gap-2 mt-1.5">
                     <span className="text-xs font-bold text-text-muted bg-bg px-2 py-0.5 rounded-lg border border-border">
                       Room {r.roomNumbers}
                     </span>
                     <span className="text-xs font-medium text-text-secondary uppercase tracking-widest text-[10px]">
                       {r.code}
                     </span>
+                    {extraGuests > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-teal-50 border border-teal-200 px-2 py-0.5 text-[10px] font-bold text-teal-700">
+                        <UserPlus size={11} />
+                        +{extraGuests} Extra ({money(r.extraSharingTotal ?? 0)})
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div className={clsx(
@@ -199,8 +216,8 @@ export default function FrontDeskClient({
               {isDeparture && r.checkoutDeadline && (
                 <div className={clsx(
                   "mb-4 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-2 border",
-                  r.isOverdue 
-                    ? "bg-danger-bg text-danger border-danger/20 animate-pulse" 
+                  r.isOverdue
+                    ? "bg-danger-bg text-danger border-danger/20 animate-pulse"
                     : "bg-bg text-text-secondary border-border"
                 )}>
                   <AlertCircle size={14} className={r.isOverdue ? "text-danger" : "text-text-muted"} />
@@ -238,18 +255,38 @@ export default function FrontDeskClient({
                     Check In Guest
                   </button>
                 )}
-                
+
                 {(isDeparture || isInHouse) && (
                   <button
-                    onClick={() => r.openFolioId ? setOpenFolio({ folioId: r.openFolioId, reservationId: r.id }) : setError("Folio missing.")}
+                    onClick={() =>
+                      r.openFolioId
+                        ? setOpenFolio({ folioId: r.openFolioId, reservationId: r.id, initialTab: "folio" })
+                        : setError("Folio missing.")
+                    }
                     className={clsx(
                       "w-full font-bold text-sm py-2.5 rounded-xl border transition-all duration-200",
-                      isDeparture 
-                        ? "bg-gold-500 text-white border-gold-600 hover:bg-gold-600 shadow-md active:scale-95" 
+                      isDeparture
+                        ? "bg-gold-500 text-white border-gold-600 hover:bg-gold-600 shadow-md active:scale-95"
                         : "bg-white border-border text-navy-500 hover:bg-bg"
                     )}
                   >
                     {isDeparture ? "Check Out Now" : "View Folio"}
+                  </button>
+                )}
+
+                {(isDeparture || isInHouse) && canManageStays && r.openFolioId && (
+                  <button
+                    onClick={() =>
+                      setOpenFolio({
+                        folioId: r.openFolioId!,
+                        reservationId: r.id,
+                        initialTab: "extraSharing",
+                      })
+                    }
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-2 text-xs font-bold text-teal-700 hover:bg-teal-100/70 transition-colors"
+                  >
+                    <UserPlus size={14} />
+                    Extra Sharing
                   </button>
                 )}
 
@@ -269,11 +306,11 @@ export default function FrontDeskClient({
 
         {activeList.length === 0 && (
           <div className="col-span-full card py-16 flex flex-col items-center justify-center border-dashed border-2 opacity-50 bg-transparent">
-             <div className="p-4 rounded-full bg-bg mb-4">
-                <EmptyIcon size={40} className="text-text-muted" />
-             </div>
-             <p className="font-bold text-text-primary">No guests found</p>
-             <p className="text-sm text-text-secondary mt-1">There are no {getEmptyMessage()} scheduled.</p>
+            <div className="p-4 rounded-full bg-bg mb-4">
+              <EmptyIcon size={40} className="text-text-muted" />
+            </div>
+            <p className="font-bold text-text-primary">No guests found</p>
+            <p className="text-sm text-text-secondary mt-1">There are no {getEmptyMessage()} scheduled.</p>
           </div>
         )}
       </div>
@@ -294,10 +331,11 @@ export default function FrontDeskClient({
         <CheckInModal
           reservation={checkInReservation}
           rooms={rooms.map((room) => ({ id: room.id, number: room.number, status: room.status }))}
+          extraSharingRate={extraSharingRate}
           onClose={() => setCheckInReservation(null)}
           onCheckedIn={(folioId) => {
             refresh();
-            setOpenFolio({ folioId, reservationId: checkInReservation.id });
+            setOpenFolio({ folioId, reservationId: checkInReservation.id, initialTab: "folio" });
           }}
         />
       )}
@@ -308,7 +346,7 @@ export default function FrontDeskClient({
           onClose={() => setExtendReservation(null)}
           onExtended={(folioId) => {
             refresh();
-            setOpenFolio({ folioId, reservationId: extendReservation.id });
+            setOpenFolio({ folioId, reservationId: extendReservation.id, initialTab: "folio" });
           }}
         />
       )}
@@ -317,8 +355,10 @@ export default function FrontDeskClient({
         <FolioModal
           folioId={openFolio.folioId}
           reservationId={openFolio.reservationId}
+          initialTab={openFolio.initialTab ?? "folio"}
           canCheckout={canManageStays}
           canOverrideBalance={canOverrideBalance}
+          canConfigureExtraRate={canOverrideBalance}
           onClose={() => setOpenFolio(null)}
           onDone={refresh}
         />

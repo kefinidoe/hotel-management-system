@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { RoomStatus } from "@prisma/client";
-import { X } from "lucide-react";
+import { Minus, Plus, UserPlus } from "lucide-react";
+import ModalShell from "@/components/ModalShell";
 import { roundMoney } from "@/lib/billing";
 import {
   blocksGuestPlacement,
@@ -37,20 +38,33 @@ function money(value: number) {
   })}`;
 }
 
+function generateIdempotencyKey() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `checkin-es-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export default function CheckInModal({
   reservation,
   rooms,
+  extraSharingRate = 500,
   onClose,
   onCheckedIn,
 }: {
   reservation: CheckInReservation;
   rooms: SelectableRoom[];
+  extraSharingRate?: number;
   onClose: () => void;
   onCheckedIn: (folioId: string) => void;
 }) {
   const [newRoomId, setNewRoomId] = useState("");
   const [methods, setMethods] = useState<PaymentMethod[]>([]);
   const [methodId, setMethodId] = useState("");
+  const [extraSharingGuests, setExtraSharingGuests] = useState(0);
+  const [extraSharingNotes, setExtraSharingNotes] = useState("");
+  const [extraSharingIdempotencyKey] = useState(() => generateIdempotencyKey());
+  const [amountEditedManually, setAmountEditedManually] = useState(false);
   const [amountPaid, setAmountPaid] = useState(String(reservation.requiredAmount));
   const [reference, setReference] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -86,11 +100,8 @@ export default function CheckInModal({
     };
   }, []);
 
-  // The room the guest is actually given: the reserved one unless the
-  // receptionist moves them because it is not ready.
   const reservedRoom = rooms.find((room) => room.id === reservation.roomId) ?? null;
   const reservedRoomStatus = reservedRoom?.status ?? null;
-  // "Reserved" is not a problem here: it may be reserved for this very guest.
   const reservedRoomReady = reservedRoomStatus ? !blocksGuestPlacement(reservedRoomStatus) : true;
 
   const otherRooms = useMemo(
@@ -101,20 +112,31 @@ export default function CheckInModal({
     [rooms, reservation.roomId]
   );
 
+  const extraSharingTotal = roundMoney(extraSharingGuests * extraSharingRate);
+  const totalRequired = roundMoney(reservation.requiredAmount + extraSharingTotal);
   const numericPaid = Number(amountPaid);
   const previewPaid = Number.isFinite(numericPaid) && numericPaid >= 0 ? numericPaid : 0;
-  const balance = roundMoney(Math.max(0, reservation.requiredAmount - previewPaid));
+  const balance = roundMoney(Math.max(0, totalRequired - previewPaid));
   const paymentRequired = previewPaid > 0;
+
+  function updateExtraGuests(nextCount: number) {
+    const clamped = Math.max(0, Math.min(20, nextCount));
+    setExtraSharingGuests(clamped);
+    if (!amountEditedManually) {
+      setAmountPaid(String(roundMoney(reservation.requiredAmount + clamped * extraSharingRate)));
+    }
+  }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (submitting) return;
     setError(null);
 
     if (!Number.isFinite(numericPaid) || numericPaid < 0) {
       setError("Enter a valid amount paid.");
       return;
     }
-    if (numericPaid > reservation.requiredAmount) {
+    if (numericPaid > totalRequired) {
       setError("Amount paid cannot exceed the required amount.");
       return;
     }
@@ -134,6 +156,9 @@ export default function CheckInModal({
           amountPaid: numericPaid,
           paymentMethodId: numericPaid > 0 ? methodId : null,
           reference,
+          extraSharingGuests,
+          extraSharingNotes: extraSharingNotes.trim() || undefined,
+          extraSharingIdempotencyKey,
         }),
       });
       const data = await response.json();
@@ -150,23 +175,11 @@ export default function CheckInModal({
   }
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/30 p-4">
-      <div className="card w-full max-w-md max-h-[90vh] overflow-y-auto">
-        <div className="flex items-start justify-between gap-4 mb-4">
-          <div>
-            <h2>Check In Guest</h2>
-            <p className="text-sm text-text-secondary mt-1">
-              {reservation.guestName} · Room {reservation.roomNumbers} · {reservation.code}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-text-secondary hover:text-text-primary"
-          >
-            <X size={18} />
-          </button>
-        </div>
+    <ModalShell title="Check In Guest" onClose={onClose} maxWidth="max-w-lg">
+      <div className="space-y-4">
+        <p className="text-sm text-text-secondary -mt-2">
+          {reservation.guestName} · Room {reservation.roomNumbers} · {reservation.code}
+        </p>
 
         <form onSubmit={submit} className="space-y-4">
           {reservedRoom && (
@@ -225,10 +238,81 @@ export default function CheckInModal({
             </div>
           )}
 
+          <div className="rounded-xl border border-teal-200 bg-teal-50/40 px-3.5 py-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <UserPlus size={16} className="text-teal-700" />
+                <div>
+                  <p className="text-xs font-bold text-navy-800 uppercase tracking-wider">
+                    Extra Sharing / Additional Guest
+                  </p>
+                  <p className="text-[11px] text-text-secondary">
+                    {money(extraSharingRate)} per additional person (room rate unchanged)
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  aria-label="Decrease additional guests"
+                  onClick={() => updateExtraGuests(extraSharingGuests - 1)}
+                  disabled={extraSharingGuests <= 0}
+                  className="p-1.5 rounded-lg border border-border bg-white text-navy-700 hover:bg-bg disabled:opacity-40"
+                >
+                  <Minus size={14} />
+                </button>
+                <span className="w-7 text-center text-sm font-black text-navy-900">
+                  {extraSharingGuests}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Increase additional guests"
+                  onClick={() => updateExtraGuests(extraSharingGuests + 1)}
+                  disabled={extraSharingGuests >= 20}
+                  className="p-1.5 rounded-lg border border-border bg-white text-navy-700 hover:bg-bg disabled:opacity-40"
+                >
+                  <Plus size={14} />
+                </button>
+              </div>
+            </div>
+
+            {extraSharingGuests > 0 && (
+              <div className="space-y-2 pt-1 border-t border-teal-200/70">
+                <div className="flex items-center justify-between text-xs font-bold text-teal-800">
+                  <span>
+                    Separate folio charge ({extraSharingGuests} × {money(extraSharingRate)})
+                  </span>
+                  <span>+{money(extraSharingTotal)}</span>
+                </div>
+                <input
+                  type="text"
+                  value={extraSharingNotes}
+                  onChange={(e) => setExtraSharingNotes(e.target.value)}
+                  placeholder="Visitor name or note (optional)"
+                  maxLength={250}
+                  className="w-full rounded-control border border-border bg-white px-2.5 py-1.5 text-xs"
+                />
+                <p className="text-[11px] text-text-secondary">
+                  Confirming check-in will post a separate Extra Sharing line item to the folio.
+                </p>
+              </div>
+            )}
+          </div>
+
           <div className="rounded-control border border-border bg-bg px-3 py-3 text-sm space-y-2">
             <div className="flex justify-between">
-              <span className="text-text-secondary">Amount required</span>
+              <span className="text-text-secondary">Room / booking required</span>
               <span className="font-medium">{money(reservation.requiredAmount)}</span>
+            </div>
+            {extraSharingGuests > 0 && (
+              <div className="flex justify-between text-teal-700 font-medium">
+                <span>Extra sharing ({extraSharingGuests} guest{extraSharingGuests > 1 ? "s" : ""})</span>
+                <span>+{money(extraSharingTotal)}</span>
+              </div>
+            )}
+            <div className="flex justify-between">
+              <span className="text-text-secondary font-medium">Total required at check-in</span>
+              <span className="font-semibold">{money(totalRequired)}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-text-secondary">Amount paid at check-in</span>
@@ -247,10 +331,13 @@ export default function CheckInModal({
             <input
               type="number"
               min="0"
-              max={reservation.requiredAmount}
+              max={totalRequired}
               step="0.01"
               value={amountPaid}
-              onChange={(event) => setAmountPaid(event.target.value)}
+              onChange={(event) => {
+                setAmountEditedManually(true);
+                setAmountPaid(event.target.value);
+              }}
               required
               className="w-full rounded-control border border-border px-3 py-2 text-sm"
             />
@@ -316,6 +403,6 @@ export default function CheckInModal({
           </div>
         </form>
       </div>
-    </div>
+    </ModalShell>
   );
 }

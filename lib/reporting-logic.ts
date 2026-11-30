@@ -201,6 +201,7 @@ export async function fetchReportData(start?: string | null, end?: string | null
     const discounts = chargeTotals.get("DISCOUNT") ?? 0;
     const accommodationSpent = roomCharges + discounts;
     const restaurantSpent = chargeTotals.get("RESTAURANT") ?? 0;
+    const extraSharingSpent = chargeTotals.get("EXTRA_SHARING") ?? 0;
     const otherSpent =
       (chargeTotals.get("LAUNDRY") ?? 0) +
       (chargeTotals.get("OTHER_SERVICE") ?? 0) +
@@ -249,6 +250,7 @@ export async function fetchReportData(start?: string | null, end?: string | null
       cancelledAccommodation: roundMoney(cancelledAccommodation),
       accommodationSpent: roundMoney(accommodationSpent),
       restaurantSpent: roundMoney(restaurantSpent),
+      extraSharingSpent: roundMoney(extraSharingSpent),
       otherSpent: roundMoney(otherSpent),
       totalBilled: roundMoney(totalBilled),
       amountPaid: roundMoney(amountPaid),

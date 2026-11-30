@@ -11,6 +11,10 @@ import {
   roundMoney,
   stayNights,
 } from "@/lib/billing";
+import {
+  getExtraSharingRate,
+  isMissingExtraSharingSchemaError,
+} from "@/lib/extra-sharing";
 
 export const dynamic = "force-dynamic";
 
@@ -44,7 +48,10 @@ function endOfToday() {
   return date;
 }
 
-function serializeReservation(reservation: FrontDeskReservation) {
+function serializeReservation(
+  reservation: FrontDeskReservation,
+  extraByReservation: Map<string, { guests: number; total: number }>
+) {
   const openFolio = reservation.folios.find((folio) => !folio.isClosed);
   const totals = openFolio
     ? folioTotals(
@@ -62,6 +69,7 @@ function serializeReservation(reservation: FrontDeskReservation) {
 
   const deadline = getCheckoutDeadline(reservation.checkOutDate);
   const overdue = reservation.status === "CHECKED_IN" && isOverdue(reservation.checkOutDate);
+  const extra = extraByReservation.get(reservation.id) ?? { guests: 0, total: 0 };
 
   return {
     id: reservation.id,
@@ -80,6 +88,8 @@ function serializeReservation(reservation: FrontDeskReservation) {
     nightlyRateTotal: roundMoney(
       reservation.rooms.reduce((sum, room) => sum + Number(room.rate), 0)
     ),
+    extraSharingGuests: extra.guests,
+    extraSharingTotal: extra.total,
   };
 }
 
@@ -88,7 +98,7 @@ export default async function FrontDeskPage() {
   const todayStart = startOfToday();
   const todayEnd = endOfToday();
 
-  const [reservations, rooms] = await Promise.all([
+  const [reservations, rooms, extraSharingRate] = await Promise.all([
     prisma.reservation.findMany({
       relationLoadStrategy: "join",
       where: {
@@ -109,7 +119,33 @@ export default async function FrontDeskPage() {
       include: { roomType: true },
       orderBy: { number: "asc" },
     }),
+    getExtraSharingRate(),
   ]);
+
+  const extraByReservation = new Map<string, { guests: number; total: number }>();
+  try {
+    const activeCharges = await prisma.extraSharingCharge.findMany({
+      where: {
+        status: "ACTIVE",
+        reservation: { status: "CHECKED_IN" },
+      },
+      select: {
+        reservationId: true,
+        additionalGuests: true,
+        totalAmount: true,
+      },
+    });
+    for (const charge of activeCharges) {
+      const current = extraByReservation.get(charge.reservationId) ?? { guests: 0, total: 0 };
+      current.guests += charge.additionalGuests;
+      current.total = roundMoney(current.total + Number(charge.totalAmount));
+      extraByReservation.set(charge.reservationId, current);
+    }
+  } catch (error) {
+    if (!isMissingExtraSharingSchemaError(error)) {
+      throw error;
+    }
+  }
 
   const arrivals = reservations.filter(
     (reservation) =>
@@ -136,9 +172,10 @@ export default async function FrontDeskPage() {
   return (
     <FrontDeskClient
       currentUserRole={session.user.role}
-      arrivals={arrivals.map(serializeReservation)}
-      departures={departures.map(serializeReservation)}
-      inHouse={inHouse.map(serializeReservation)}
+      extraSharingRate={extraSharingRate}
+      arrivals={arrivals.map((r) => serializeReservation(r, extraByReservation))}
+      departures={departures.map((r) => serializeReservation(r, extraByReservation))}
+      inHouse={inHouse.map((r) => serializeReservation(r, extraByReservation))}
       availableRoomsCount={rooms.filter((room) => isBookableToday(room.status)).length}
       rooms={rooms.map((room) => ({
         id: room.id,

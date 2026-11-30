@@ -37,10 +37,10 @@ export default function ModalShell({
   if (!mounted) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[100] overflow-y-auto">
+    <div className="modal-portal-root fixed inset-0 z-[100] overflow-y-auto">
       <div
         onClick={onClose}
-        className="fixed inset-0 bg-navy-900/45 backdrop-blur-sm"
+        className="modal-portal-backdrop fixed inset-0 bg-navy-900/45 backdrop-blur-sm"
       />
       <div className="flex min-h-full items-center justify-center p-4 sm:p-6">
         <div
@@ -48,11 +48,11 @@ export default function ModalShell({
           aria-modal="true"
           aria-label={title}
           className={clsx(
-            "relative z-10 w-full bg-white rounded-3xl shadow-2xl border border-border/60 overflow-hidden flex flex-col max-h-[88vh]",
+            "modal-portal-card relative z-10 w-full bg-white rounded-3xl shadow-2xl border border-border/60 overflow-hidden flex flex-col max-h-[88vh]",
             maxWidth
           )}
         >
-          <div className="flex items-center justify-between px-6 py-5 border-b border-border/60 bg-bg/40 shrink-0">
+          <div className="modal-portal-header flex items-center justify-between px-6 py-5 border-b border-border/60 bg-bg/40 shrink-0">
             <h2 className="text-xl font-bold text-navy-800">{title}</h2>
             <button
               type="button"
@@ -63,7 +63,7 @@ export default function ModalShell({
               <X size={20} />
             </button>
           </div>
-          <div className="flex-1 overflow-y-auto p-6 sm:p-8">
+          <div className="modal-portal-body flex-1 overflow-y-auto p-6 sm:p-8">
             {children}
           </div>
         </div>

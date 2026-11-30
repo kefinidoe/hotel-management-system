@@ -117,3 +117,36 @@
 .animate-slide-up {
   animation: slide-in-up 0.35s ease-out;
 }
+
+@media print {
+  aside,
+  header,
+  .no-print {
+    display: none !important;
+  }
+  body.printing-invoice > div {
+    display: none !important;
+  }
+  body.printing-invoice .modal-portal-root {
+    position: static !important;
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+  body.printing-invoice .modal-portal-backdrop {
+    display: none !important;
+  }
+  body.printing-invoice .modal-portal-card {
+    max-width: 100% !important;
+    max-height: none !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+  }
+  body.printing-invoice .modal-portal-header {
+    display: none !important;
+  }
+  body.printing-invoice .modal-portal-body {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+}

@@ -170,6 +170,7 @@ describe("Excel export — Booking History sheet", () => {
       "Cancelled Amount",
       "Accommodation Spend",
       "Restaurant Spend",
+      "Extra Sharing Spend",
       "Other Spend",
       "Total Spend",
       "Amount Paid",

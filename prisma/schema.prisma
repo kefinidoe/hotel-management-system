@@ -48,6 +48,9 @@ model User {
   wastagesRecorded    Wastage[]          @relation("WastageRecordedBy")
   wastagesAccountable Wastage[]          @relation("WastageAccountable")
   stockMovements      StockMovement[]    @relation("StockMovementUser")
+  extraSharingAdded    ExtraSharingCharge[] @relation("ExtraSharingAddedBy")
+  extraSharingReversed ExtraSharingCharge[] @relation("ExtraSharingReversedBy")
+  hotelSettingsUpdated HotelSetting[]       @relation("HotelSettingUpdatedBy")
 }
 
 // ---------- Rooms ----------
@@ -98,6 +101,7 @@ model Room {
   reservationRooms ReservationRoom[]
   housekeepingTasks HousekeepingTask[]
   maintenanceTickets MaintenanceTicket[]
+  extraSharingCharges ExtraSharingCharge[]
 }
 
 // ---------- Guests & reservations ----------
@@ -158,6 +162,7 @@ model Reservation {
 
   rooms  ReservationRoom[]
   folios Folio[]
+  extraSharingCharges ExtraSharingCharge[]
 
   @@index([status, checkInDate])
   @@index([status, checkOutDate])
@@ -190,6 +195,7 @@ model Folio {
   items    FolioItem[]
   payments Payment[]
   orders   Order[]
+  extraSharingCharges ExtraSharingCharge[]
 
   @@index([isClosed])
   @@index([reservationId])
@@ -202,6 +208,7 @@ enum FolioItemType {
   OTHER_SERVICE
   DISCOUNT
   TAX
+  EXTRA_SHARING
 }
 
 model FolioItem {
@@ -215,6 +222,9 @@ model FolioItem {
   taxRate     Decimal       @db.Decimal(5, 2) @default(0) // configurable, not hard-coded
   total       Decimal       @db.Decimal(10, 2)
   createdAt   DateTime      @default(now())
+
+  extraSharingCharge         ExtraSharingCharge? @relation("ExtraSharingOriginalItem")
+  extraSharingReversalCharge ExtraSharingCharge? @relation("ExtraSharingReversalItem")
 
   @@index([type, createdAt])
 }
@@ -505,4 +515,52 @@ model AuditLog {
   after      Json?
   reason     String?
   createdAt  DateTime @default(now())
+}
+// ---------- Extra Sharing & Hotel Settings ----------
+
+enum ExtraSharingStatus {
+  ACTIVE
+  REVERSED
+}
+
+model HotelSetting {
+  key         String   @id
+  value       String
+  updatedById String?
+  updatedBy   User?    @relation("HotelSettingUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  updatedAt   DateTime @updatedAt
+  createdAt   DateTime @default(now())
+}
+
+model ExtraSharingCharge {
+  id               String             @id @default(uuid())
+  reservationId    String
+  reservation      Reservation        @relation(fields: [reservationId], references: [id])
+  roomId           String
+  room             Room               @relation(fields: [roomId], references: [id])
+  folioId          String
+  folio            Folio              @relation(fields: [folioId], references: [id])
+  folioItemId      String             @unique
+  folioItem        FolioItem          @relation("ExtraSharingOriginalItem", fields: [folioItemId], references: [id])
+  reversalItemId   String?            @unique
+  reversalItem     FolioItem?         @relation("ExtraSharingReversalItem", fields: [reversalItemId], references: [id])
+  additionalGuests Int
+  unitRate         Decimal            @db.Decimal(10, 2)
+  totalAmount      Decimal            @db.Decimal(10, 2)
+  status           ExtraSharingStatus @default(ACTIVE)
+  notes            String?
+  idempotencyKey   String             @unique
+  addedById        String
+  addedBy          User               @relation("ExtraSharingAddedBy", fields: [addedById], references: [id])
+  addedByName      String
+  reversedById     String?
+  reversedBy       User?              @relation("ExtraSharingReversedBy", fields: [reversedById], references: [id], onDelete: SetNull)
+  reversedByName   String?
+  reversalReason   String?
+  reversedAt       DateTime?
+  createdAt        DateTime           @default(now())
+
+  @@index([reservationId, status])
+  @@index([folioId, status])
+  @@index([roomId, createdAt])
 }

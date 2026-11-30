@@ -13,6 +13,13 @@ import {
   roundMoney,
   stayNights,
 } from "@/lib/billing";
+import {
+  computeExtraSharingTotal,
+  ExtraSharingError,
+  getExtraSharingRate,
+  parseAdditionalGuests,
+  recordExtraSharingCharge,
+} from "@/lib/extra-sharing";
 
 class CheckInError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -46,10 +53,31 @@ export async function POST(req: Request) {
   const paymentMethodId =
     typeof body.paymentMethodId === "string" ? body.paymentMethodId.trim() : "";
   const reference = typeof body.reference === "string" ? body.reference.trim() : "";
-
-  // Optional: the receptionist moved the guest to a different room because the
-  // reserved one is dirty, under maintenance, or otherwise unusable.
   const newRoomId = typeof body.newRoomId === "string" ? body.newRoomId.trim() : "";
+
+  let extraSharingGuests = 0;
+  if (
+    body.extraSharingGuests !== undefined &&
+    body.extraSharingGuests !== null &&
+    body.extraSharingGuests !== "" &&
+    Number(body.extraSharingGuests) !== 0
+  ) {
+    try {
+      extraSharingGuests = parseAdditionalGuests(body.extraSharingGuests);
+    } catch (error) {
+      return NextResponse.json(
+        { error: error instanceof Error ? error.message : "Extra sharing guest count is invalid." },
+        { status: 400 }
+      );
+    }
+  }
+  const extraSharingNotes =
+    typeof body.extraSharingNotes === "string" ? body.extraSharingNotes : null;
+  const extraSharingIdempotencyKey =
+    typeof body.extraSharingIdempotencyKey === "string" &&
+    body.extraSharingIdempotencyKey.trim()
+      ? body.extraSharingIdempotencyKey.trim()
+      : `checkin-${reservationId}`;
 
   try {
     const result = await prisma.$transaction(
@@ -58,60 +86,52 @@ export async function POST(req: Request) {
           where: { id: reservationId },
           include: {
             rooms: { include: { room: true } },
-            folios: { select: { id: true } },
+            folios: true,
           },
         });
-        if (!reservation) throw new CheckInError("Reservation not found.", 404);
-        if (reservation.status !== "PENDING" && reservation.status !== "CONFIRMED") {
-          throw new CheckInError("Only a pending or confirmed reservation can be checked in.");
+        if (!reservation) {
+          throw new CheckInError("Reservation not found.", 404);
         }
-        if (reservation.folios.length > 0) {
-          throw new CheckInError("This reservation already has a folio and cannot be checked in again.");
+        if (reservation.status !== "CONFIRMED" && reservation.status !== "PENDING") {
+          throw new CheckInError("Only pending or confirmed reservations can be checked in.");
         }
-
-        if (newRoomId && reservation.rooms.length > 1) {
-          throw new CheckInError(
-            "This reservation holds more than one room. Change rooms from the reservation instead."
-          );
+        if (reservation.folios.some((folio) => !folio.isClosed)) {
+          throw new CheckInError("This reservation already has an open folio.", 409);
         }
 
-        // Room change: only into a room that is free and clean, never into one
-        // that is occupied, dirty or under maintenance.
-        let assignedRoom: { id: string; number: string } | null =
-          reservation.rooms[0]?.room ?? null;
-        if (newRoomId && newRoomId !== assignedRoom?.id) {
-          const target = await tx.room.findUnique({
-            where: { id: newRoomId },
-            select: { id: true, number: true, status: true, isActive: true },
-          });
-          if (!target) throw new CheckInError("The room you selected was not found.", 404);
-          if (!target.isActive) {
-            throw new CheckInError(
-              `Room ${target.number} is no longer part of the hotel's active rooms. Choose another.`
-            );
+        let assignedRoom: { id: string; number: string } | null = reservation.rooms[0]
+          ? { id: reservation.rooms[0].room.id, number: reservation.rooms[0].room.number }
+          : null;
+
+        if (newRoomId && reservation.rooms[0] && newRoomId !== reservation.rooms[0].roomId) {
+          const target = await tx.room.findUnique({ where: { id: newRoomId } });
+          if (!target || !target.isActive) {
+            throw new CheckInError("The replacement room could not be found.", 404);
           }
           if (!isBookableToday(target.status)) {
             throw new CheckInError(
-              `Room ${target.number} is ${ROOM_STATUS_LABELS[target.status]}. Choose an available room.`
+              `Room ${target.number} is ${ROOM_STATUS_LABELS[target.status]} and cannot be used for check-in.`
             );
           }
 
-          const otherStays = await tx.reservationRoom.findMany({
+          const conflictingReservations = await tx.reservation.findMany({
             where: {
-              roomId: target.id,
-              reservation: { status: { notIn: ["CANCELLED", "NO_SHOW"] }, id: { not: reservation.id } },
+              id: { not: reservation.id },
+              status: { in: ["PENDING", "CONFIRMED", "CHECKED_IN"] },
+              rooms: { some: { roomId: target.id } },
             },
-            include: { reservation: true },
+            select: { checkInDate: true, checkOutDate: true },
           });
-          const clash = otherStays.find((stay) =>
-            rangesOverlap(
-              reservation.checkInDate,
-              reservation.checkOutDate,
-              stay.reservation.checkInDate,
-              stay.reservation.checkOutDate
+          if (
+            conflictingReservations.some((other) =>
+              rangesOverlap(
+                reservation.checkInDate,
+                reservation.checkOutDate,
+                other.checkInDate,
+                other.checkOutDate
+              )
             )
-          );
-          if (clash) {
+          ) {
             throw new CheckInError(
               `Room ${target.number} is already booked for these dates. Choose another room.`
             );
@@ -124,8 +144,6 @@ export async function POST(req: Request) {
           assignedRoom = { id: target.id, number: target.number };
         }
 
-        // The guest cannot be put into a room that is unfit, even if the client
-        // that sent this request would have allowed it.
         if (assignedRoom) {
           const current = await tx.room.findUnique({
             where: { id: assignedRoom.id },
@@ -139,11 +157,11 @@ export async function POST(req: Request) {
         }
 
         let nights: number;
-        let required: number;
+        let baseRequired: number;
         const discount = Number(reservation.discount ?? 0);
         try {
           nights = stayNights(reservation.checkInDate, reservation.checkOutDate);
-          required = accommodationRequired(
+          baseRequired = accommodationRequired(
             reservation.rooms.map((room) => Number(room.rate)),
             nights,
             discount
@@ -153,6 +171,11 @@ export async function POST(req: Request) {
             error instanceof Error ? error.message : "The accommodation charges are invalid."
           );
         }
+
+        const extraRate = extraSharingGuests > 0 ? await getExtraSharingRate(tx) : 0;
+        const extraSharingTotal =
+          extraSharingGuests > 0 ? computeExtraSharingTotal(extraSharingGuests, extraRate) : 0;
+        const required = roundMoney(baseRequired + extraSharingTotal);
 
         if (amountPaid > required) {
           throw new CheckInError(
@@ -227,6 +250,20 @@ export async function POST(req: Request) {
           },
         });
 
+        if (extraSharingGuests > 0 && assignedRoom) {
+          await recordExtraSharingCharge(tx, {
+            reservationId: reservation.id,
+            roomId: assignedRoom.id,
+            folioId: folio.id,
+            additionalGuests: extraSharingGuests,
+            unitRate: extraRate,
+            notes: extraSharingNotes,
+            idempotencyKey: extraSharingIdempotencyKey,
+            staffId: session.user.id,
+            staffName: session.user.name || session.user.email || "Front Desk",
+          });
+        }
+
         for (const reservationRoom of reservation.rooms) {
           const roomId =
             assignedRoom && reservationRoom.roomId === reservation.rooms[0]?.roomId
@@ -238,7 +275,10 @@ export async function POST(req: Request) {
           });
         }
 
-        await createNotification("Guest Checked In", `Reservation ${reservation.code} (${assignedRoom?.number || reservation.rooms[0].room.number}) checked in.`);
+        await createNotification(
+          "Guest Checked In",
+          `Reservation ${reservation.code} (${assignedRoom?.number || reservation.rooms[0].room.number}) checked in.${extraSharingGuests > 0 ? ` Includes +${extraSharingGuests} extra sharing guest(s) (KSh ${extraSharingTotal.toLocaleString()}).` : ""}`
+        );
         return {
           folioId: folio.id,
           required,
@@ -255,6 +295,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, ...result }, { status: 201 });
   } catch (error) {
     if (error instanceof CheckInError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    if (error instanceof ExtraSharingError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {

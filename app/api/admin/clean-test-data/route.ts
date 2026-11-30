@@ -9,6 +9,7 @@ export async function POST() {
   if (forbidden) return forbidden;
 
   const deletedPayments = await prisma.payment.deleteMany({});
+  const deletedExtraSharing = await prisma.extraSharingCharge.deleteMany({});
   const deletedFolioItems = await prisma.folioItem.deleteMany({});
   const deletedOrderItems = await prisma.orderItem.deleteMany({});
   const deletedOrders = await prisma.order.deleteMany({});
@@ -35,6 +36,7 @@ export async function POST() {
     ok: true,
     summary: {
       payments: deletedPayments.count,
+      extraSharingCharges: deletedExtraSharing.count,
       folioItems: deletedFolioItems.count,
       orderItems: deletedOrderItems.count,
       orders: deletedOrders.count,

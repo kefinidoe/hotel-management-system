@@ -396,6 +396,13 @@ async function main() {
     });
   }
   console.log("Seeded recipes for English Breakfast, Beef Stew & Ugali, and Grilled Chicken & Chips.");
+  await prisma.hotelSetting.upsert({
+    where: { key: "extra_sharing_rate" },
+    update: {},
+    create: { key: "extra_sharing_rate", value: "500" },
+  });
+  console.log("Seeded default extra sharing rate (KSh 500).");
+
   console.log(`Admin user id: ${admin?.id}`);
 }
 
