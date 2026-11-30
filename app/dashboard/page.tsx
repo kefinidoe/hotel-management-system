@@ -1,5 +1,5 @@
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import { requirePageRole } from "@/lib/page-auth";
+import { ROLE_GROUPS } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { 
   Users, 
@@ -23,7 +23,7 @@ function endOfToday() {
 }
 
 export default async function DashboardPage() {
-  const session = await getServerSession(authOptions);
+  const session = await requirePageRole(ROLE_GROUPS.ALL_STAFF);
   const firstName = session?.user?.name?.split(" ")[0] ?? "there";
   const todayStart = startOfToday();
   const todayEnd = endOfToday();

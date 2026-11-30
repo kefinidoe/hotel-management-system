@@ -1,12 +1,12 @@
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import { requirePageRole } from "@/lib/page-auth";
+import { ROLE_GROUPS } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import ExpensesClient from "@/components/expenses/ExpensesClient";
 
 export const dynamic = "force-dynamic";
 
 export default async function ExpensesPage() {
-  const session = await getServerSession(authOptions);
+  const session = await requirePageRole(ROLE_GROUPS.ALL_STAFF);
 
   const expenses = await prisma.expense.findMany({
     include: { requestedBy: true },

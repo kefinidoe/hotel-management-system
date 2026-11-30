@@ -1,11 +1,15 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createNotification } from "@/lib/notifications";
-import { requireAuth } from "@/lib/authz";
+import { requireAuth, requireRole, ROLE_GROUPS } from "@/lib/authz";
+import { parseMoney } from "@/lib/billing";
 
 export async function GET() {
   const auth = await requireAuth();
   if (auth instanceof NextResponse) return auth;
+
+  const forbidden = requireRole(auth, ROLE_GROUPS.ALL_STAFF);
+  if (forbidden) return forbidden;
 
   const expenses = await prisma.expense.findMany({
     include: { requestedBy: true },
@@ -37,31 +41,47 @@ export async function POST(req: Request) {
   const auth = await requireAuth();
   if (auth instanceof NextResponse) return auth;
 
-  const body = await req.json();
-  const { category, description, amount, paymentMethod, supplier, reference } = body as {
-    category: string;
-    description: string;
-    amount: number;
-    paymentMethod: string;
-    supplier?: string;
-    reference?: string;
-  };
+  const forbidden = requireRole(auth, ROLE_GROUPS.ALL_STAFF);
+  if (forbidden) return forbidden;
 
-  if (!category || !description || !amount || amount <= 0 || !paymentMethod) {
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
+  }
+
+  const category = typeof body.category === "string" ? body.category.trim() : "";
+  const description = typeof body.description === "string" ? body.description.trim() : "";
+  const paymentMethod = typeof body.paymentMethod === "string" ? body.paymentMethod.trim() : "";
+  const supplier = typeof body.supplier === "string" && body.supplier.trim() ? body.supplier.trim().slice(0, 150) : null;
+  const reference = typeof body.reference === "string" && body.reference.trim() ? body.reference.trim().slice(0, 150) : null;
+
+  if (!category || !description || !paymentMethod) {
     return NextResponse.json(
       { error: "Category, description, amount, and payment method are required." },
       { status: 400 }
     );
   }
 
+  let amount: number;
+  try {
+    amount = parseMoney(body.amount, "Amount");
+  } catch (error) {
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Amount is invalid." },
+      { status: 400 }
+    );
+  }
+
   const expense = await prisma.expense.create({
     data: {
-      category,
-      description,
+      category: category.slice(0, 100),
+      description: description.slice(0, 500),
       amount,
-      paymentMethod,
-      supplier: supplier || null,
-      reference: reference || null,
+      paymentMethod: paymentMethod.slice(0, 100),
+      supplier,
+      reference,
       status: "PENDING_APPROVAL",
       requestedById: auth.user.id,
     },

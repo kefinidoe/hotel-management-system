@@ -8,6 +8,16 @@ export async function POST() {
   const forbidden = requireRole(session, ["ADMIN"]);
   if (forbidden) return forbidden;
 
+  if (
+    process.env.NODE_ENV === "production" &&
+    process.env.ALLOW_TEST_DATA_CLEANUP !== "true"
+  ) {
+    return NextResponse.json(
+      { error: "Destructive test data cleanup is disabled in production." },
+      { status: 403 }
+    );
+  }
+
   const deletedPayments = await prisma.payment.deleteMany({});
   const deletedExtraSharing = await prisma.extraSharingCharge.deleteMany({});
   const deletedFolioItems = await prisma.folioItem.deleteMany({});
