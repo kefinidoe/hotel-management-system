@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Settings2,
@@ -70,14 +70,22 @@ export default function RoomsClient({
   initialRooms,
   initialRoomTypes,
   initialExtraSharingRate = 500,
+  initialHighlightId = null,
 }: {
   currentUserRole: RoleName;
   initialRooms: Room[];
   initialRoomTypes: RoomType[];
   initialExtraSharingRate?: number;
+  initialHighlightId?: string | null;
 }) {
   const router = useRouter();
-  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(initialHighlightId);
+
+  useEffect(() => {
+    if (initialHighlightId) {
+      setSelectedRoomId(initialHighlightId);
+    }
+  }, [initialHighlightId]);
   const [rateModalOpen, setRateModalOpen] = useState(false);
   const [extraRate, setExtraRate] = useState(initialExtraSharingRate);
   const [error, setError] = useState<string | null>(null);

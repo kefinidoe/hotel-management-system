@@ -90,7 +90,7 @@ export default function SearchBar() {
       <div className="relative">
         <Search
           size={16}
-          className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted"
+          className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted"
         />
         <input
           type="text"
@@ -101,7 +101,7 @@ export default function SearchBar() {
           }}
           onFocus={() => setOpen(true)}
           placeholder="Search guests, reservations, rooms..."
-          className="w-full rounded-control border border-border bg-bg pl-9 pr-9 py-2 text-sm
+          className="w-full rounded-control border border-border bg-bg pl-10 pr-9 py-2 text-sm
                      focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
         />
         {loading && (

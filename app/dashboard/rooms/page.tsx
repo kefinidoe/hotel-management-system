@@ -10,8 +10,17 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export default async function RoomsPage() {
+export default async function RoomsPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ highlight?: string }>;
+}) {
   const session = await requirePageRole(ROLE_GROUPS.ALL_STAFF);
+  const resolvedSearchParams = searchParams ? await searchParams : undefined;
+  const initialHighlightId =
+    typeof resolvedSearchParams?.highlight === "string"
+      ? resolvedSearchParams.highlight
+      : null;
   const [rooms, roomTypes, extraSharingRate, activeRoomStays] = await Promise.all([
     prisma.room.findMany({
       relationLoadStrategy: "join",
@@ -140,6 +149,7 @@ export default async function RoomsPage() {
       initialRoomTypes={initialRoomTypes}
       initialExtraSharingRate={extraSharingRate}
       currentUserRole={session.user.role}
+      initialHighlightId={initialHighlightId}
     />
   );
 }

@@ -17,7 +17,7 @@
   h3 { @apply text-lg; }
   
   /* Form resets for consistent design */
-  input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="date"], select, textarea {
+  :where(input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="date"], select, textarea) {
     @apply rounded-control border border-border bg-surface px-3 py-2.5 text-sm 
            focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500
            transition-all duration-200 placeholder:text-text-muted;
