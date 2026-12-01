@@ -119,18 +119,33 @@
 }
 
 @media print {
+  @page {
+    size: A4;
+    margin: 0;
+  }
   aside,
   header,
   .no-print {
     display: none !important;
   }
-  body.printing-invoice > div {
+  body.printing-invoice {
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  body.printing-invoice > *:not(.modal-portal-root) {
     display: none !important;
   }
   body.printing-invoice .modal-portal-root {
     position: static !important;
     overflow: visible !important;
     padding: 0 !important;
+    display: block !important;
+  }
+  body.printing-invoice .modal-portal-root > div {
+    padding: 0 !important;
+    min-height: 0 !important;
+    display: block !important;
   }
   body.printing-invoice .modal-portal-backdrop {
     display: none !important;
@@ -148,5 +163,11 @@
   body.printing-invoice .modal-portal-body {
     overflow: visible !important;
     padding: 0 !important;
+  }
+  body.printing-invoice .invoice-print-sheet {
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    padding: 12mm 14mm !important;
   }
 }

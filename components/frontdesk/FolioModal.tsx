@@ -1,8 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Image from "next/image";
 import clsx from "clsx";
-import { Printer, Receipt, UserPlus, FileText, AlertTriangle } from "lucide-react";
+import { Download, Printer, Receipt, UserPlus, FileText, AlertTriangle } from "lucide-react";
+import { stayNights } from "@/lib/billing";
+import { HOTEL_TIMEZONE } from "@/lib/dates";
 import ModalShell from "@/components/ModalShell";
 import ExtraSharingPanel, {
   type ExtraSharingChargeRow,
@@ -14,6 +17,9 @@ type FolioDetail = {
   id: string;
   guestName: string;
   guestPhone: string | null;
+  guestEmail?: string | null;
+  guestIdNumber?: string | null;
+  guestNationality?: string | null;
   isClosed: boolean;
   reservation: {
     id: string;
@@ -21,9 +27,12 @@ type FolioDetail = {
     status: string;
     checkInDate: string;
     checkOutDate: string;
+    adults?: number;
+    children?: number;
     rooms: {
       id: string;
       number: string;
+      roomTypeName?: string;
       rate: number;
     }[];
   } | null;
@@ -79,6 +88,7 @@ function money(value: number) {
 
 function formatDateTime(iso: string) {
   return new Date(iso).toLocaleString(undefined, {
+    timeZone: HOTEL_TIMEZONE,
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -89,10 +99,19 @@ function formatDateTime(iso: string) {
 
 function formatShortDate(iso: string) {
   return new Date(iso).toLocaleDateString(undefined, {
+    timeZone: HOTEL_TIMEZONE,
     month: "short",
     day: "numeric",
     year: "numeric",
   });
+}
+
+function getStayNightsCount(checkInIso: string, checkOutIso: string): number | null {
+  try {
+    return stayNights(new Date(checkInIso), new Date(checkOutIso));
+  } catch {
+    return null;
+  }
 }
 
 export default function FolioModal({
@@ -123,6 +142,7 @@ export default function FolioModal({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [confirmingOverrideCheckout, setConfirmingOverrideCheckout] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   const loadFolio = useCallback(async () => {
     const response = await fetch(`/api/folios/${folioId}`);
@@ -249,6 +269,21 @@ export default function FolioModal({
       return;
     }
     void executeCheckout(false);
+  }
+
+  async function downloadInvoicePdf() {
+    if (!folio || downloadingPdf) return;
+    setDownloadingPdf(true);
+    setError(null);
+    try {
+      const { downloadCheckoutInvoicePdf } = await import("@/lib/invoice-pdf");
+      await downloadCheckoutInvoicePdf(folio);
+    } catch (pdfError) {
+      console.error(pdfError);
+      setError("Could not generate the PDF checkout invoice.");
+    } finally {
+      setDownloadingPdf(false);
+    }
   }
 
   function printInvoice() {
@@ -592,179 +627,338 @@ export default function FolioModal({
             </div>
           )}
 
-          {activeTab === "invoice" && (
-            <div className="space-y-5">
-              <div className="no-print flex justify-end">
-                <button type="button" onClick={printInvoice} className="btn-primary">
-                  <Printer size={16} />
-                  Print Checkout Invoice
-                </button>
-              </div>
+          {activeTab === "invoice" && (() => {
+            const invoiceRef = `INV-${folio.reservation?.code ?? folio.id.slice(-8).toUpperCase()}`;
+            const nightsCount = folio.reservation
+              ? getStayNightsCount(folio.reservation.checkInDate, folio.reservation.checkOutDate)
+              : null;
+            const statusLabel = folio.isClosed
+              ? "Closed / Checked Out"
+              : folio.balance <= 0
+              ? "Settled"
+              : "Balance Due";
 
-              <div className="rounded-2xl border border-border bg-white p-6 space-y-5">
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-border pb-4">
-                  <div>
-                    <p className="text-xs font-black uppercase tracking-[0.2em] text-teal-600">
-                      Axis Hotel Nakuru
-                    </p>
-                    <h3 className="text-xl font-bold text-navy-900 mt-1">
-                      Guest Folio & Checkout Invoice
-                    </h3>
-                    <p className="text-xs text-text-secondary mt-0.5">
-                      Generated {formatDateTime(new Date().toISOString())}
-                    </p>
-                  </div>
-                  <div className="text-xs sm:text-right space-y-1">
-                    {folio.reservation && (
-                      <p className="font-bold text-navy-800">
-                        Ref: {folio.reservation.code}
-                      </p>
-                    )}
-                    <span
-                      className={clsx(
-                        "inline-block rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase",
-                        folio.balance <= 0
-                          ? "bg-success-bg text-success-text"
-                          : "bg-warning-bg text-warning-text"
-                      )}
-                    >
-                      {folio.isClosed
-                        ? "Closed / Checked Out"
-                        : folio.balance <= 0
-                        ? "Settled"
-                        : "Balance Due"}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs bg-bg/40 rounded-xl p-3.5 border border-border/60">
-                  <div className="space-y-1">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-text-muted">
-                      Guest Details
-                    </p>
-                    <p className="font-bold text-sm text-navy-900">{folio.guestName}</p>
-                    {folio.guestPhone && <p className="text-text-secondary">{folio.guestPhone}</p>}
-                  </div>
-                  {folio.reservation && (
-                    <div className="space-y-1 sm:text-right">
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-text-muted">
-                        Stay Summary
-                      </p>
-                      <p className="font-semibold text-navy-800">
-                        Room{" "}
-                        {folio.reservation.rooms.map((r) => r.number).join(", ") || "—"}
-                      </p>
-                      <p className="text-text-secondary">
-                        {formatShortDate(folio.reservation.checkInDate)} –{" "}
-                        {formatShortDate(folio.reservation.checkOutDate)}
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-text-muted mb-2">
-                    Itemized Charges
+            return (
+              <div className="space-y-5">
+                <div className="no-print flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-xs text-text-secondary">
+                    Download a branded A4 PDF invoice without browser headers or page links.
                   </p>
-                  <table className="w-full text-left border-collapse text-xs border border-border rounded-lg overflow-hidden">
-                    <thead>
-                      <tr className="bg-bg/70 border-b border-border text-[10px] uppercase tracking-wider text-text-muted">
-                        <th className="py-2 px-3">Description</th>
-                        <th className="py-2 px-2">Category</th>
-                        <th className="py-2 px-2 text-right">Qty</th>
-                        <th className="py-2 px-2 text-right">Unit Price</th>
-                        <th className="py-2 px-2">Date / Staff</th>
-                        <th className="py-2 px-3 text-right">Total</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/60">
-                      {folio.items.map((item) => (
-                        <tr key={item.id}>
-                          <td className="py-2 px-3 font-medium text-navy-900">
-                            {item.description}
-                          </td>
-                          <td className="py-2 px-2 text-text-secondary">
-                            {ITEM_TYPE_LABEL[item.type] ?? item.type}
-                          </td>
-                          <td className="py-2 px-2 text-right">{item.quantity}</td>
-                          <td className="py-2 px-2 text-right whitespace-nowrap">
-                            {money(item.unitPrice)}
-                          </td>
-                          <td className="py-2 px-2 text-[11px] text-text-secondary">
-                            {formatShortDate(item.createdAt)}
-                            {item.staffName ? ` · ${item.staffName}` : ""}
-                          </td>
-                          <td
-                            className={clsx(
-                              "py-2 px-3 text-right font-bold whitespace-nowrap",
-                              item.total < 0 ? "text-danger" : "text-navy-900"
-                            )}
-                          >
-                            {money(item.total)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={printInvoice}
+                      className="btn-secondary"
+                    >
+                      <Printer size={16} />
+                      Print
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void downloadInvoicePdf()}
+                      disabled={downloadingPdf}
+                      className="btn-primary"
+                    >
+                      <Download size={16} />
+                      {downloadingPdf ? "Preparing PDF..." : "Download PDF Invoice"}
+                    </button>
+                  </div>
                 </div>
 
-                {folio.payments.length > 0 && (
-                  <div>
-                    <p className="text-xs font-bold uppercase tracking-wider text-text-muted mb-2">
-                      Payments Received
-                    </p>
-                    <table className="w-full text-left border-collapse text-xs border border-border">
-                      <thead>
-                        <tr className="bg-bg/70 border-b border-border text-[10px] uppercase tracking-wider text-text-muted">
-                          <th className="py-2 px-3">Date / Time</th>
-                          <th className="py-2 px-2">Method</th>
-                          <th className="py-2 px-2">Reference</th>
-                          <th className="py-2 px-2">Received By</th>
-                          <th className="py-2 px-3 text-right">Amount</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border/60">
-                        {folio.payments.map((payment) => (
-                          <tr key={payment.id}>
-                            <td className="py-2 px-3">{formatDateTime(payment.createdAt)}</td>
-                            <td className="py-2 px-2 font-medium">{payment.method}</td>
-                            <td className="py-2 px-2 text-text-secondary">
-                              {payment.reference || "—"}
-                            </td>
-                            <td className="py-2 px-2 text-text-secondary">
-                              {payment.cashierName || "Front Desk"}
-                            </td>
-                            <td className="py-2 px-3 text-right font-bold text-success whitespace-nowrap">
-                              {money(payment.amount)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                <div className="invoice-print-sheet rounded-2xl border border-border bg-white overflow-hidden shadow-sm">
+                  {/* Executive Navy & Gold Masthead */}
+                  <div className="bg-navy-500 text-white px-6 py-5 border-b-4 border-gold-500">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="flex items-center gap-4">
+                        <Image
+                          src="/axis-hotel-mark.png"
+                          alt="Axis Hotel Nakuru"
+                          width={302}
+                          height={312}
+                          priority
+                          className="w-14 h-14 object-contain shrink-0"
+                        />
+                        <div>
+                          <h3 className="text-lg font-bold tracking-wide text-white uppercase">
+                            Axis Hotel Nakuru
+                          </h3>
+                          <p className="text-xs text-gold-300 font-medium">
+                            Hospitality &amp; Fine Dining · Nakuru, Kenya
+                          </p>
+                          <p className="text-xs text-white/80 mt-0.5">
+                            Guest Folio &amp; Official Checkout Invoice
+                          </p>
+                        </div>
+                      </div>
 
-                <div className="flex justify-end">
-                  <div className="w-full sm:w-72 rounded-xl border border-border bg-bg/40 p-3.5 text-sm space-y-1.5">
-                    <div className="flex justify-between">
-                      <span className="text-text-secondary">Total Charges</span>
-                      <span className="font-semibold">{money(folio.required)}</span>
+                      <div className="sm:text-right space-y-1">
+                        <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-gold-300">
+                          Official Invoice
+                        </p>
+                        <p className="text-sm font-bold tracking-tight text-white tabular-nums">
+                          {invoiceRef}
+                        </p>
+                        <p className="text-[11px] text-white/75 tabular-nums">
+                          Issued: {formatDateTime(new Date().toISOString())}
+                        </p>
+                        <span
+                          className={clsx(
+                            "inline-block rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider",
+                            folio.balance <= 0
+                              ? "bg-success-bg text-success-text"
+                              : "bg-warning-bg text-warning-text"
+                          )}
+                        >
+                          {statusLabel}
+                        </span>
+                      </div>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-text-secondary">Total Paid</span>
-                      <span className="font-semibold text-success">{money(folio.paid)}</span>
+                  </div>
+
+                  {/* Invoice Body */}
+                  <div className="p-6 space-y-6">
+                    {/* Guest & Stay Summary */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs bg-bg/60 rounded-xl p-4 border border-border">
+                      <div className="space-y-1">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-text-muted">
+                          Bill To / Guest Details
+                        </p>
+                        <p className="font-bold text-sm text-navy-900">{folio.guestName}</p>
+                        {(folio.guestPhone || folio.guestEmail) && (
+                          <p className="text-text-primary">
+                            {[folio.guestPhone ? `Tel: ${folio.guestPhone}` : null, folio.guestEmail]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </p>
+                        )}
+                        {(folio.guestNationality || folio.guestIdNumber) && (
+                          <p className="text-text-secondary">
+                            {[
+                              folio.guestNationality,
+                              folio.guestIdNumber ? `ID/Passport: ${folio.guestIdNumber}` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </p>
+                        )}
+                      </div>
+
+                      {folio.reservation ? (
+                        <div className="space-y-1 sm:text-right">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-text-muted">
+                            Stay &amp; Folio Summary
+                          </p>
+                          <p className="font-bold text-navy-800">
+                            {folio.reservation.code} ·{" "}
+                            {folio.reservation.rooms
+                              .map((r) =>
+                                r.roomTypeName
+                                  ? `Room ${r.number} (${r.roomTypeName})`
+                                  : `Room ${r.number}`
+                              )
+                              .join(", ") || "—"}
+                          </p>
+                          <p className="text-text-primary tabular-nums">
+                            {formatShortDate(folio.reservation.checkInDate)} –{" "}
+                            {formatShortDate(folio.reservation.checkOutDate)}
+                            {nightsCount
+                              ? ` (${nightsCount} ${nightsCount === 1 ? "night" : "nights"})`
+                              : ""}
+                          </p>
+                          <p className="text-teal-700 font-medium">
+                            {[
+                              typeof folio.reservation.adults === "number"
+                                ? `${folio.reservation.adults} Adult${folio.reservation.adults === 1 ? "" : "s"}`
+                                : null,
+                              typeof folio.reservation.children === "number" &&
+                              folio.reservation.children > 0
+                                ? `${folio.reservation.children} Child${folio.reservation.children === 1 ? "" : "ren"}`
+                                : null,
+                              folio.extraSharingSummary.activeAdditionalGuests > 0
+                                ? `+${folio.extraSharingSummary.activeAdditionalGuests} Extra Sharing`
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(", ")}
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="space-y-1 sm:text-right">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-text-muted">
+                            Folio Summary
+                          </p>
+                          <p className="font-bold text-navy-800">Walk-in / Direct Folio</p>
+                          <p className="text-text-secondary tabular-nums">
+                            Folio ID: {folio.id.slice(-8).toUpperCase()}
+                          </p>
+                        </div>
+                      )}
                     </div>
-                    <div className="flex justify-between border-t border-border pt-2 font-bold text-base">
-                      <span>{folio.balance < 0 ? "Credit" : "Balance Due"}</span>
-                      <span className={folio.balance > 0 ? "text-danger" : "text-success"}>
-                        {money(Math.abs(folio.balance))}
-                      </span>
+
+                    {/* Itemized Charges */}
+                    <div>
+                      <p className="text-xs font-bold uppercase tracking-wider text-navy-500 mb-2">
+                        Itemized Charges
+                      </p>
+                      <div className="border border-border rounded-xl overflow-hidden">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead>
+                            <tr className="bg-navy-500 text-white text-[10px] uppercase tracking-wider">
+                              <th className="py-2.5 px-3 font-bold">Description</th>
+                              <th className="py-2.5 px-2 font-bold">Category</th>
+                              <th className="py-2.5 px-2 font-bold text-right">Qty</th>
+                              <th className="py-2.5 px-2 font-bold text-right">Unit Price</th>
+                              <th className="py-2.5 px-2 font-bold">Date / Staff</th>
+                              <th className="py-2.5 px-3 font-bold text-right">Amount</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border/60">
+                            {folio.items.map((item, idx) => (
+                              <tr
+                                key={item.id}
+                                className={idx % 2 === 1 ? "bg-bg/45" : "bg-white"}
+                              >
+                                <td className="py-2.5 px-3 font-semibold text-navy-900">
+                                  {item.description}
+                                </td>
+                                <td className="py-2.5 px-2 text-text-secondary">
+                                  {ITEM_TYPE_LABEL[item.type] ?? item.type}
+                                </td>
+                                <td className="py-2.5 px-2 text-right tabular-nums">
+                                  {item.quantity}
+                                </td>
+                                <td className="py-2.5 px-2 text-right whitespace-nowrap tabular-nums">
+                                  {money(item.unitPrice)}
+                                </td>
+                                <td className="py-2.5 px-2 text-[11px] text-text-secondary">
+                                  {formatShortDate(item.createdAt)}
+                                  {item.staffName ? ` · ${item.staffName}` : ""}
+                                </td>
+                                <td
+                                  className={clsx(
+                                    "py-2.5 px-3 text-right font-bold whitespace-nowrap tabular-nums",
+                                    item.total < 0 ? "text-danger" : "text-navy-900"
+                                  )}
+                                >
+                                  {money(item.total)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    {/* Payments Received */}
+                    {folio.payments.length > 0 && (
+                      <div>
+                        <p className="text-xs font-bold uppercase tracking-wider text-navy-500 mb-2">
+                          Payments Received
+                        </p>
+                        <div className="border border-border rounded-xl overflow-hidden">
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead>
+                              <tr className="bg-navy-500 text-white text-[10px] uppercase tracking-wider">
+                                <th className="py-2.5 px-3 font-bold">Date / Time</th>
+                                <th className="py-2.5 px-2 font-bold">Method</th>
+                                <th className="py-2.5 px-2 font-bold">Reference</th>
+                                <th className="py-2.5 px-2 font-bold">Received By</th>
+                                <th className="py-2.5 px-3 font-bold text-right">Amount</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border/60">
+                              {folio.payments.map((payment, idx) => (
+                                <tr
+                                  key={payment.id}
+                                  className={idx % 2 === 1 ? "bg-bg/45" : "bg-white"}
+                                >
+                                  <td className="py-2.5 px-3 tabular-nums">
+                                    {formatDateTime(payment.createdAt)}
+                                  </td>
+                                  <td className="py-2.5 px-2 font-semibold text-navy-900">
+                                    {payment.method}
+                                  </td>
+                                  <td className="py-2.5 px-2 text-text-secondary">
+                                    {payment.reference || "—"}
+                                  </td>
+                                  <td className="py-2.5 px-2 text-text-secondary">
+                                    {payment.cashierName || "Front Desk"}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right font-bold text-success whitespace-nowrap tabular-nums">
+                                    {money(payment.amount)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Settlement Notes & Financial Summary */}
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-6 pt-2">
+                      <div className="space-y-2 text-xs text-text-secondary max-w-sm">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-text-muted">
+                          Settlement Notes
+                        </p>
+                        <p>
+                          {folio.balance <= 0
+                            ? "All billed accommodation, dining, and service charges have been settled in full."
+                            : "Please settle any remaining balance with Front Desk prior to departure."}
+                        </p>
+                        {folio.extraSharingSummary.activeAdditionalGuests > 0 && (
+                          <p className="text-teal-700 font-medium">
+                            Extra Sharing: +{folio.extraSharingSummary.activeAdditionalGuests}{" "}
+                            visitor(s) billed at {money(folio.extraSharingRate)}/guest.
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="w-full sm:w-72 rounded-xl border border-border bg-bg/60 p-4 text-sm space-y-2 tabular-nums">
+                        <div className="flex justify-between">
+                          <span className="text-text-secondary">Total Charges</span>
+                          <span className="font-semibold text-navy-900">
+                            {money(folio.required)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-text-secondary">Total Paid</span>
+                          <span className="font-semibold text-success">
+                            {money(folio.paid)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between border-t border-gold-400 pt-2.5 font-bold text-base">
+                          <span className="text-navy-500">
+                            {folio.balance < 0
+                              ? "Credit Balance"
+                              : folio.balance === 0
+                              ? "Settled Balance"
+                              : "Balance Due"}
+                          </span>
+                          <span className={folio.balance > 0 ? "text-danger" : "text-success"}>
+                            {money(Math.abs(folio.balance))}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Signatures & Warm Hospitality Footer */}
+                    <div className="pt-6 border-t border-border/70 space-y-6">
+                      <div className="grid grid-cols-2 gap-10 pt-4 text-[11px] text-text-muted">
+                        <div className="border-t border-border pt-2">Guest Signature</div>
+                        <div className="border-t border-border pt-2 text-right">
+                          Front Desk / Cashier
+                        </div>
+                      </div>
+                      <p className="text-center text-xs text-text-secondary border-t border-gold-300 pt-4">
+                        Thank you for choosing Axis Hotel Nakuru. We look forward to welcoming you again.
+                      </p>
                     </div>
                   </div>
                 </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       )}
 

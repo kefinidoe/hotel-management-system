@@ -14,7 +14,6 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   const { id } = await params;
   const auth = await requireAuth();
   if (auth instanceof NextResponse) return auth;
-
   const forbidden = requireRole(auth, ROLE_GROUPS.ACCOMMODATION_PAYMENTS);
   if (forbidden) return forbidden;
 
@@ -27,7 +26,13 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
           createdBy: { select: { name: true } },
           rooms: {
             include: {
-              room: { select: { id: true, number: true } },
+              room: {
+                select: {
+                  id: true,
+                  number: true,
+                  roomType: { select: { name: true } },
+                },
+              },
             },
           },
         },
@@ -43,12 +48,12 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       },
     },
   });
+
   if (!folio) return NextResponse.json({ error: "Folio not found." }, { status: 404 });
 
   const extraSharingRate = await getExtraSharingRate();
   let extraSharingCharges: SerializedExtraSharingCharge[] = [];
   const itemStaffMap = new Map<string, string>();
-
   try {
     const rawCharges = await prisma.extraSharingCharge.findMany({
       where: { folioId: folio.id },
@@ -77,6 +82,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     id: folio.id,
     guestName: folio.guest.fullName,
     guestPhone: folio.guest.phone,
+    guestEmail: folio.guest.email,
+    guestIdNumber: folio.guest.idNumber,
+    guestNationality: folio.guest.nationality,
     isClosed: folio.isClosed,
     reservation: folio.reservation
       ? {
@@ -85,9 +93,12 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
           status: folio.reservation.status,
           checkInDate: folio.reservation.checkInDate.toISOString(),
           checkOutDate: folio.reservation.checkOutDate.toISOString(),
+          adults: folio.reservation.adults,
+          children: folio.reservation.children,
           rooms: folio.reservation.rooms.map((rr) => ({
             id: rr.room.id,
             number: rr.room.number,
+            roomTypeName: rr.room.roomType.name,
             rate: Number(rr.rate),
           })),
         }
