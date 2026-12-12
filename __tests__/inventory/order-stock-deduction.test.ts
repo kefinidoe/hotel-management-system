@@ -4,6 +4,8 @@ import {
   computeMenuItemAvailability,
   deductOrderStock,
   isMissingMenuItemStockSchemaError,
+  hasMenuItemStockColumns,
+  resetMenuItemStockSchemaCache,
 } from "../../lib/inventory";
 
 describe("computeDirectAvailableUnits", () => {
@@ -321,5 +323,57 @@ describe("isMissingMenuItemStockSchemaError", () => {
       )
     ).toBe(true);
     expect(isMissingMenuItemStockSchemaError({ code: "P2003" })).toBe(false);
+  });
+});
+
+
+describe("hasMenuItemStockColumns", () => {
+  it("detects unmigrated vs migrated schema safely via information_schema without aborting transactions", async () => {
+    resetMenuItemStockSchemaCache();
+    const unmigratedDb = {
+      $queryRaw: vi.fn(async () => [{ exists: false }]),
+    };
+    expect(await hasMenuItemStockColumns(unmigratedDb)).toBe(false);
+    // Should re-check while false so a live migration is picked up without restart
+    expect(await hasMenuItemStockColumns(unmigratedDb)).toBe(false);
+    expect(unmigratedDb.$queryRaw).toHaveBeenCalledTimes(2);
+
+    const migratedDb = {
+      $queryRaw: vi.fn(async () => [{ exists: true }]),
+    };
+    expect(await hasMenuItemStockColumns(migratedDb)).toBe(true);
+    // Cached once true
+    expect(await hasMenuItemStockColumns(migratedDb)).toBe(true);
+    expect(migratedDb.$queryRaw).toHaveBeenCalledTimes(1);
+    resetMenuItemStockSchemaCache();
+  });
+
+  it("skips tx.menuItem.findMany completely in deductOrderStock when column does not exist yet (prevents Postgres 25P02)", async () => {
+    resetMenuItemStockSchemaCache();
+    const { tx, updates } = makeMockTx({
+      menuItems: [],
+      recipesFallback: [
+        {
+          menuItemId: "menu-delmonte",
+          portions: 1,
+          ingredients: [{ inventoryItemId: "inv-delmonte", quantity: 300 }],
+        },
+      ],
+      inventoryItems: [
+        { id: "inv-delmonte", name: "DEL MONTE", unit: "ml", currentStock: 10000, isActive: true },
+      ],
+    });
+    tx.$queryRaw = vi.fn(async () => [{ exists: false }]);
+
+    await deductOrderStock(
+      tx,
+      [{ menuItemId: "menu-delmonte", name: "Del Monte", unitPrice: 500, quantity: 2 }],
+      "Sold to Walk-in Guest",
+      "user-1"
+    );
+
+    expect(tx.menuItem.findMany).not.toHaveBeenCalled();
+    expect(tx.recipe.findMany).toHaveBeenCalledTimes(1);
+    expect(updates).toEqual([{ id: "inv-delmonte", currentStock: 9400 }]);
   });
 });

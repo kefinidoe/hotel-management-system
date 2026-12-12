@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import {
   computeMenuItemAvailability,
-  isMissingMenuItemStockSchemaError,
+  hasMenuItemStockColumns,
 } from "@/lib/inventory";
 import RestaurantClient from "@/components/restaurant/RestaurantClient";
 import { requirePageRole } from "@/lib/page-auth";
@@ -12,7 +12,8 @@ import { getRestaurantDashboardData } from "@/lib/restaurant-dashboard";
 export const dynamic = "force-dynamic";
 
 async function loadMenuCategories() {
-  try {
+  const supportsDirectStock = await hasMenuItemStockColumns(prisma);
+  if (supportsDirectStock) {
     const categories = await prisma.menuCategory.findMany({
       relationLoadStrategy: "join",
       select: {
@@ -64,8 +65,7 @@ async function loadMenuCategories() {
         ...computeMenuItemAvailability(i),
       })),
     }));
-  } catch (error) {
-    if (!isMissingMenuItemStockSchemaError(error)) throw error;
+  }
 
     const categories = await prisma.menuCategory.findMany({
       relationLoadStrategy: "join",
@@ -108,7 +108,6 @@ async function loadMenuCategories() {
         ...computeMenuItemAvailability({ recipe: i.recipe }),
       })),
     }));
-  }
 }
 
 export default async function RestaurantPage() {

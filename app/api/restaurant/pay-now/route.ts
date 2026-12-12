@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { requireRole, ROLE_GROUPS } from "@/lib/authz";
 import { cartTotal, readCartRequest, resolveCartLines, round2 } from "@/lib/restaurant";
-import { deductOrderStock } from "@/lib/inventory";
+import { deductOrderStock, hasMenuItemStockColumns } from "@/lib/inventory";
 
 const WALK_IN_GUEST = "Walk-in Guest";
 
@@ -42,6 +42,7 @@ export async function POST(req: Request) {
   const prefix = tableNumber ? `Restaurant (Table ${tableNumber})` : "Restaurant";
 
   try {
+    const supportsDirectStock = await hasMenuItemStockColumns(prisma);
     const result = await prisma.$transaction(
       async (tx) => {
         const lines = await resolveCartLines(tx, requestedItems);
@@ -94,7 +95,7 @@ export async function POST(req: Request) {
           },
         });
 
-        await deductOrderStock(tx, lines, `Sold to ${guest.fullName}`, session.user.id);
+        await deductOrderStock(tx, lines, `Sold to ${guest.fullName}`, session.user.id, { supportsDirectStock });
 
         return {
           guestName: guest.fullName,

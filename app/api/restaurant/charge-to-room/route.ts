@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { requireRole, ROLE_GROUPS } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
 import { cartTotal, readCartRequest, resolveCartLines, round2 } from "@/lib/restaurant";
-import { deductOrderStock } from "@/lib/inventory";
+import { deductOrderStock, hasMenuItemStockColumns } from "@/lib/inventory";
 
 export async function POST(req: Request) {
   const session = await getServerSession(authOptions);
@@ -37,6 +37,7 @@ export async function POST(req: Request) {
   const prefix = tableNumber ? `Restaurant (Table ${tableNumber})` : "Restaurant";
 
   try {
+    const supportsDirectStock = await hasMenuItemStockColumns(prisma);
     const result = await prisma.$transaction(
       async (tx) => {
         const folio = await tx.folio.findUnique({
@@ -69,7 +70,8 @@ export async function POST(req: Request) {
           tx,
           lines,
           `Charged to ${folio.guest.fullName}`,
-          session.user.id
+          session.user.id,
+          { supportsDirectStock }
         );
 
         return { guestName: folio.guest.fullName, total };

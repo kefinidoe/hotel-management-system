@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAuth, requireRole, ROLE_GROUPS } from "@/lib/authz";
 import {
   computeAvailablePortions,
-  isMissingMenuItemStockSchemaError,
+  hasMenuItemStockColumns,
 } from "@/lib/inventory";
 
 export async function GET() {
@@ -107,7 +107,8 @@ export async function POST(req: Request) {
     }
   }
 
-  try {
+  const supportsDirectStock = await hasMenuItemStockColumns(prisma);
+  if (supportsDirectStock) {
     const existingMenuItem = await prisma.menuItem.findUnique({
       where: { id: menuItemId },
       select: {
@@ -130,8 +131,7 @@ export async function POST(req: Request) {
         { status: 409 }
       );
     }
-  } catch (error) {
-    if (!isMissingMenuItemStockSchemaError(error)) throw error;
+  } else {
     const existingMenuItem = await prisma.menuItem.findUnique({
       where: { id: menuItemId },
       select: { id: true },

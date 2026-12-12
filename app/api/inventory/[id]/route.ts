@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAuth, requireRole, ROLE_GROUPS } from "@/lib/authz";
-import { isMissingMenuItemStockSchemaError } from "@/lib/inventory";
+import { hasMenuItemStockColumns } from "@/lib/inventory";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -10,6 +10,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 
   const forbidden = requireRole(auth, ROLE_GROUPS.MANAGEMENT);
   if (forbidden) return forbidden;
+
+  const supportsDirectStock = await hasMenuItemStockColumns(prisma);
 
   let item: {
     id: string;
@@ -43,7 +45,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     }>;
   } | null = null;
 
-  try {
+  if (supportsDirectStock) {
     item = await prisma.inventoryItem.findUnique({
       where: { id },
       include: {
@@ -55,8 +57,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
         },
       },
     });
-  } catch (error) {
-    if (!isMissingMenuItemStockSchemaError(error)) throw error;
+  } else {
     item = await prisma.inventoryItem.findUnique({
       where: { id },
       include: {
@@ -166,18 +167,14 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   const item = await prisma.inventoryItem.findUnique({ where: { id } });
   if (!item) return NextResponse.json({ error: "Item not found." }, { status: 404 });
 
+  const supportsDirectStock = await hasMenuItemStockColumns(prisma);
   const [purchaseCount, wastageCount, movementCount, recipeCount, menuItemCount] =
     await Promise.all([
       prisma.purchase.count({ where: { inventoryItemId: id } }),
       prisma.wastage.count({ where: { inventoryItemId: id } }),
       prisma.stockMovement.count({ where: { inventoryItemId: id } }),
       prisma.recipeIngredient.count({ where: { inventoryItemId: id } }),
-      prisma.menuItem
-        .count({ where: { inventoryItemId: id } })
-        .catch((error) => {
-          if (isMissingMenuItemStockSchemaError(error)) return 0;
-          throw error;
-        }),
+      supportsDirectStock ? prisma.menuItem.count({ where: { inventoryItemId: id } }) : Promise.resolve(0),
     ]);
 
   const hasHistory =

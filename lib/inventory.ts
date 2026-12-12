@@ -190,6 +190,52 @@ export function isMissingMenuItemStockSchemaError(error: unknown): boolean {
   return false;
 }
 
+let cachedHasMenuItemStockColumns: boolean | null = null;
+
+export function resetMenuItemStockSchemaCache(): void {
+  cachedHasMenuItemStockColumns = null;
+}
+
+/**
+ * Checks `information_schema.columns` safely (without ever throwing `42703` or
+ * aborting a PostgreSQL transaction with `25P02`) to determine whether the
+ * `MenuItem.inventoryItemId` migration has been applied to the database.
+ */
+export async function hasMenuItemStockColumns(db: {
+  $queryRaw?: unknown;
+}): Promise<boolean> {
+  if (cachedHasMenuItemStockColumns === true) return true;
+  if (typeof db.$queryRaw !== "function") {
+    // Unit-test mock clients without `$queryRaw` use the modern query path
+    // (and fall back cleanly via try/catch if the mock simulates P2022).
+    return true;
+  }
+
+  try {
+    const rows = await (
+      db as {
+        $queryRaw: <T = unknown>(
+          strings: TemplateStringsArray,
+          ...values: unknown[]
+        ) => Promise<T>;
+      }
+    ).$queryRaw<Array<{ exists: boolean }>>`
+      SELECT EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'MenuItem'
+          AND column_name = 'inventoryItemId'
+      ) AS "exists"
+    `;
+    const exists = Boolean(rows?.[0]?.exists);
+    if (exists) cachedHasMenuItemStockColumns = true;
+    return exists;
+  } catch {
+    return false;
+  }
+}
+
 type TxClient = Prisma.TransactionClient;
 
 type StockLinkedMenuItemRow = {
@@ -221,12 +267,17 @@ function roundStock2(value: number): number {
  * if stock is insufficient, this throws and the whole order rolls back
  * together — never a paid order with no stock deducted, or a deduction
  * with no matching sale.
+ *
+ * Crucially checks `hasMenuItemStockColumns` BEFORE issuing any `MenuItem` query
+ * mentioning `inventoryItemId` so an unmigrated PostgreSQL database never hits
+ * a `42703` error mid-transaction (which would trigger `25P02` on later queries).
  */
 export async function deductOrderStock(
   tx: TxClient,
   lines: CartLine[],
   reference: string,
-  userId: string
+  userId: string,
+  options?: { supportsDirectStock?: boolean }
 ): Promise<void> {
   const needed = new Map<string, number>(); // inventoryItemId -> base-unit quantity needed
 
@@ -235,30 +286,50 @@ export async function deductOrderStock(
   ];
   if (menuItemIds.length === 0) return;
 
+  const supportsDirectStock =
+    options?.supportsDirectStock ?? (await hasMenuItemStockColumns(tx));
+
   let menuItems: StockLinkedMenuItemRow[];
-  try {
-    menuItems = await tx.menuItem.findMany({
-      where: { id: { in: menuItemIds } },
-      select: {
-        id: true,
-        name: true,
-        inventoryItemId: true,
-        stockDeductionQty: true,
-        recipe: {
-          select: {
-            portions: true,
-            ingredients: {
-              select: {
-                inventoryItemId: true,
-                quantity: true,
+  if (supportsDirectStock) {
+    try {
+      menuItems = await tx.menuItem.findMany({
+        where: { id: { in: menuItemIds } },
+        select: {
+          id: true,
+          name: true,
+          inventoryItemId: true,
+          stockDeductionQty: true,
+          recipe: {
+            select: {
+              portions: true,
+              ingredients: {
+                select: {
+                  inventoryItemId: true,
+                  quantity: true,
+                },
               },
             },
           },
         },
-      },
-    });
-  } catch (error) {
-    if (!isMissingMenuItemStockSchemaError(error)) throw error;
+      });
+    } catch (error) {
+      if (!isMissingMenuItemStockSchemaError(error)) throw error;
+      const recipes = await tx.recipe.findMany({
+        where: { menuItemId: { in: menuItemIds } },
+        include: { ingredients: true },
+      });
+      menuItems = recipes.map((r) => ({
+        id: r.menuItemId,
+        name: lines.find((l) => l.menuItemId === r.menuItemId)?.name ?? "Menu item",
+        inventoryItemId: null,
+        stockDeductionQty: 1,
+        recipe: {
+          portions: r.portions,
+          ingredients: r.ingredients,
+        },
+      }));
+    }
+  } else {
     const recipes = await tx.recipe.findMany({
       where: { menuItemId: { in: menuItemIds } },
       include: { ingredients: true },

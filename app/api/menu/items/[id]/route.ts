@@ -3,7 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { requireRole, ROLE_GROUPS } from "@/lib/authz";
-import { isMissingMenuItemStockSchemaError } from "@/lib/inventory";
+import { hasMenuItemStockColumns } from "@/lib/inventory";
 
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -102,39 +102,37 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     }
   }
 
+  const supportsDirectStock = await hasMenuItemStockColumns(prisma);
+
   try {
-    const updateData: {
-      name?: string;
-      price?: number;
-      categoryId?: string;
-      inventoryItemId?: string | null;
-      stockDeductionQty?: number;
-    } = {
-      name,
-      price,
-      categoryId,
-    };
+    if (supportsDirectStock) {
+      const updateData: {
+        name?: string;
+        price?: number;
+        categoryId?: string;
+        inventoryItemId?: string | null;
+        stockDeductionQty?: number;
+      } = {
+        name,
+        price,
+        categoryId,
+      };
 
-    if (hasInventoryField) {
-      updateData.inventoryItemId = requestedInventoryId ?? null;
-      if (requestedInventoryId) {
-        updateData.stockDeductionQty = parsedDeductionQty ?? 1;
-      } else {
-        updateData.stockDeductionQty = 1;
+      if (hasInventoryField) {
+        updateData.inventoryItemId = requestedInventoryId ?? null;
+        updateData.stockDeductionQty = requestedInventoryId
+          ? parsedDeductionQty ?? 1
+          : 1;
+      } else if (hasDeductionQtyField && parsedDeductionQty !== undefined) {
+        updateData.stockDeductionQty = parsedDeductionQty;
       }
-    } else if (hasDeductionQtyField && parsedDeductionQty !== undefined) {
-      updateData.stockDeductionQty = parsedDeductionQty;
-    }
 
-    const item = await prisma.menuItem.update({
-      where: { id },
-      data: updateData,
-      select: { id: true },
-    });
-    return NextResponse.json({ id: item.id });
-  } catch (error) {
-    if (!isMissingMenuItemStockSchemaError(error)) {
-      return NextResponse.json({ error: "Could not update menu item." }, { status: 400 });
+      const item = await prisma.menuItem.update({
+        where: { id },
+        data: updateData,
+        select: { id: true },
+      });
+      return NextResponse.json({ id: item.id });
     }
 
     const item = await prisma.$transaction(async (tx) => {
@@ -166,6 +164,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
                 create: [{ inventoryItemId: requestedInventoryId, quantity: qty }],
               },
             },
+            select: { id: true },
           });
         } else if (existing.recipe && existing.recipe.ingredients.length <= 1) {
           await tx.recipe.delete({ where: { id: existing.recipe.id } });
@@ -176,6 +175,9 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     });
 
     return NextResponse.json({ id: item.id });
+  } catch (error) {
+    console.error("[PUT /api/menu/items/[id]] failed:", error);
+    return NextResponse.json({ error: "Could not update menu item." }, { status: 400 });
   }
 }
 
