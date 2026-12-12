@@ -184,7 +184,7 @@ export function isMissingMenuItemStockSchemaError(error: unknown): boolean {
       msg.includes("inventoryitemid") ||
       msg.includes("stockdeductionqty") ||
       msg.includes("menuitem_inventoryitemid") ||
-      (msg.includes("does not exist") && msg.includes("menuitem"))
+      (msg.includes("does not exist") && (msg.includes("menuitem") || msg.includes("column")))
     );
   }
   return false;

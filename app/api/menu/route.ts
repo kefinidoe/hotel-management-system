@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAuth, requireRole, ROLE_GROUPS } from "@/lib/authz";
@@ -178,25 +179,29 @@ export async function POST(req: Request) {
     return NextResponse.json({ id: item.id }, { status: 201 });
   } catch (error) {
     if (!isMissingMenuItemStockSchemaError(error)) {
+      console.error("[POST /api/menu] create failed:", error);
       return NextResponse.json(
         { error: "Could not create menu item. Check category and fields." },
         { status: 400 }
       );
     }
 
-    // Fallback when migration has not been applied yet: create the menu item
-    // (explicitly selecting only `id` so RETURNING skips unmigrated columns)
-    // and, if direct stock tracking was chosen, attach a 1-portion recipe.
+    // Fallback when migration has not been applied yet:
+    // Prisma ORM `menuItem.create` sends `@default(1)` for `stockDeductionQty`
+    // in INSERT even when omitted from `data`, which still fails on unmigrated DBs.
+    // Raw SQL inserts only pre-existing columns, and attaches a 1-portion recipe
+    // when a direct stock item was selected.
     try {
-      const item = await prisma.$transaction(async (tx) => {
-        const created = await tx.menuItem.create({
-          data: { name, price, categoryId },
-          select: { id: true },
-        });
+      const createdId = randomUUID();
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`
+          INSERT INTO "MenuItem" ("id", "categoryId", "name", "price", "isActive")
+          VALUES (${createdId}, ${categoryId}, ${name}, CAST(${price.toFixed(2)} AS DECIMAL(10, 2)), true)
+        `;
         if (inventoryItemId) {
           await tx.recipe.create({
             data: {
-              menuItemId: created.id,
+              menuItemId: createdId,
               portions: 1,
               ingredients: {
                 create: [{ inventoryItemId, quantity: deductionQty }],
@@ -205,10 +210,10 @@ export async function POST(req: Request) {
             select: { id: true },
           });
         }
-        return created;
       });
-      return NextResponse.json({ id: item.id }, { status: 201 });
-    } catch {
+      return NextResponse.json({ id: createdId }, { status: 201 });
+    } catch (fallbackError) {
+      console.error("[POST /api/menu] fallback failed:", fallbackError);
       return NextResponse.json(
         { error: "Could not create menu item. Check category and fields." },
         { status: 400 }

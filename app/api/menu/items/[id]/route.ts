@@ -138,11 +138,14 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     }
 
     const item = await prisma.$transaction(async (tx) => {
-      const updated = await tx.menuItem.update({
-        where: { id },
-        data: { name, price, categoryId },
-        select: { id: true },
-      });
+      const updated =
+        name !== undefined || price !== undefined || categoryId !== undefined
+          ? await tx.menuItem.update({
+              where: { id },
+              data: { name, price, categoryId },
+              select: { id: true },
+            })
+          : { id };
 
       if (hasInventoryField) {
         if (requestedInventoryId) {

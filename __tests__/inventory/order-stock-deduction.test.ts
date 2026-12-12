@@ -3,6 +3,7 @@ import {
   computeDirectAvailableUnits,
   computeMenuItemAvailability,
   deductOrderStock,
+  isMissingMenuItemStockSchemaError,
 } from "../../lib/inventory";
 
 describe("computeDirectAvailableUnits", () => {
@@ -301,5 +302,24 @@ describe("deductOrderStock", () => {
     );
 
     expect(updates).toEqual([{ id: "inv-beef", currentStock: 600 }]);
+  });
+});
+
+
+describe("isMissingMenuItemStockSchemaError", () => {
+  it("recognizes Prisma P2022/P2021 codes and Postgres 42703 column-missing messages", () => {
+    expect(isMissingMenuItemStockSchemaError({ code: "P2022" })).toBe(true);
+    expect(isMissingMenuItemStockSchemaError({ code: "P2021" })).toBe(true);
+    expect(
+      isMissingMenuItemStockSchemaError(
+        new Error("The column `(not available)` does not exist in the current database.")
+      )
+    ).toBe(true);
+    expect(
+      isMissingMenuItemStockSchemaError(
+        new Error("column \"stockDeductionQty\" of relation \"MenuItem\" does not exist")
+      )
+    ).toBe(true);
+    expect(isMissingMenuItemStockSchemaError({ code: "P2003" })).toBe(false);
   });
 });
