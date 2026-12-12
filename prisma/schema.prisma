@@ -311,16 +311,20 @@ model MenuCategory {
 }
 
 model MenuItem {
-  id         String       @id @default(uuid())
-  categoryId String
-  category   MenuCategory @relation(fields: [categoryId], references: [id])
-  name       String
-  price      Decimal      @db.Decimal(10, 2)
-  isActive   Boolean      @default(true)
+  id                String         @id @default(uuid())
+  categoryId        String
+  category          MenuCategory   @relation(fields: [categoryId], references: [id])
+  name              String
+  price             Decimal        @db.Decimal(10, 2)
+  isActive          Boolean        @default(true)
+  inventoryItemId   String?
+  inventoryItem     InventoryItem? @relation(fields: [inventoryItemId], references: [id], onDelete: SetNull)
+  stockDeductionQty Decimal        @db.Decimal(10, 2) @default(1)
 
   recipe Recipe?
 
   @@index([categoryId, isActive])
+  @@index([inventoryItemId])
 }
 
 // ---------- Restaurant orders ----------
@@ -376,6 +380,7 @@ model InventoryItem {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
+  menuItems         MenuItem[]
   recipeIngredients RecipeIngredient[]
   stockMovements    StockMovement[]
   purchases         Purchase[]

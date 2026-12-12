@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { requireRole, ROLE_GROUPS } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
 import { cartTotal, readCartRequest, resolveCartLines, round2 } from "@/lib/restaurant";
-import { deductRecipeStock } from "@/lib/inventory";
+import { deductOrderStock } from "@/lib/inventory";
 
 export async function POST(req: Request) {
   const session = await getServerSession(authOptions);
@@ -65,7 +65,7 @@ export async function POST(req: Request) {
           });
         }
 
-        await deductRecipeStock(
+        await deductOrderStock(
           tx,
           lines,
           `Charged to ${folio.guest.fullName}`,

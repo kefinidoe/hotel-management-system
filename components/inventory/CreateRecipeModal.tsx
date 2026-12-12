@@ -4,7 +4,13 @@ import { useEffect, useState } from "react";
 import { X, Plus, Trash2 } from "lucide-react";
 import type { InventoryItemRow } from "./InventoryClient";
 
-type MenuItemOption = { id: string; name: string; categoryName: string };
+type MenuItemOption = {
+  id: string;
+  name: string;
+  categoryName: string;
+  trackingType: "recipe" | "direct" | "untracked";
+  inventoryItemName: string | null;
+};
 type IngredientRow = { inventoryItemId: string; quantity: string };
 
 export default function CreateRecipeModal({
@@ -26,9 +32,31 @@ export default function CreateRecipeModal({
   useEffect(() => {
     fetch("/api/menu")
       .then((r) => r.json())
-      .then((categories: { name: string; items: { id: string; name: string }[] }[]) => {
-        setMenuItems(categories.flatMap((c) => c.items.map((i) => ({ id: i.id, name: i.name, categoryName: c.name }))));
-      });
+      .then(
+        (
+          categories: {
+            name: string;
+            items: {
+              id: string;
+              name: string;
+              trackingType?: "recipe" | "direct" | "untracked";
+              inventoryItemName?: string | null;
+            }[];
+          }[]
+        ) => {
+          setMenuItems(
+            categories.flatMap((c) =>
+              c.items.map((i) => ({
+                id: i.id,
+                name: i.name,
+                categoryName: c.name,
+                trackingType: i.trackingType ?? "untracked",
+                inventoryItemName: i.inventoryItemName ?? null,
+              }))
+            )
+          );
+        }
+      );
   }, []);
 
   function updateRow(idx: number, patch: Partial<IngredientRow>) {
@@ -90,12 +118,25 @@ export default function CreateRecipeModal({
               className="w-full rounded-control border border-border px-3 py-2 text-sm"
             >
               <option value="">Select a menu item...</option>
-              {menuItems.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.categoryName} — {m.name}
-                </option>
-              ))}
+              {menuItems.map((m) => {
+                const blocked = m.trackingType === "recipe" || m.trackingType === "direct";
+                const note =
+                  m.trackingType === "recipe"
+                    ? " (already has recipe)"
+                    : m.trackingType === "direct"
+                    ? ` (direct stock: ${m.inventoryItemName ?? "linked"})`
+                    : "";
+                return (
+                  <option key={m.id} value={m.id} disabled={blocked}>
+                    {m.categoryName} — {m.name}
+                    {note}
+                  </option>
+                );
+              })}
             </select>
+            <p className="text-xs text-text-muted mt-1">
+              For standalone drinks like Soda or Del Monte, link stock directly in Restaurant → Manage Menu instead of creating a recipe.
+            </p>
           </div>
 
           <div>
@@ -112,8 +153,8 @@ export default function CreateRecipeModal({
           <div>
             <div className="flex items-center justify-between mb-2">
               <label className="text-xs text-text-secondary">Ingredients</label>
-              <button type="button" onClick={addRow} className="text-primary-600 text-xs font-medium hover:underline">
-                + Add Ingredient
+              <button type="button" onClick={addRow} className="text-primary-600 text-xs font-medium hover:underline inline-flex items-center gap-1">
+                <Plus size={13} /> Add Ingredient
               </button>
             </div>
             <div className="space-y-2">

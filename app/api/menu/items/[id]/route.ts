@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { requireRole, ROLE_GROUPS } from "@/lib/authz";
+import { isMissingMenuItemStockSchemaError } from "@/lib/inventory";
 
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -20,6 +21,12 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
       ? body.name.trim()
       : "";
   const price = body.price === undefined ? undefined : Number(body.price);
+  const categoryId =
+    body.categoryId === undefined
+      ? undefined
+      : typeof body.categoryId === "string"
+      ? body.categoryId.trim()
+      : "";
 
   if (body.name !== undefined && !name) {
     return NextResponse.json({ error: "Item name is required." }, { status: 400 });
@@ -27,12 +34,144 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   if (price !== undefined && (!Number.isFinite(price) || price < 0)) {
     return NextResponse.json({ error: "Enter a valid non-negative price." }, { status: 400 });
   }
+  if (body.categoryId !== undefined && !categoryId) {
+    return NextResponse.json({ error: "Choose a valid category." }, { status: 400 });
+  }
 
-  const item = await prisma.menuItem.update({
+  const hasInventoryField = "inventoryItemId" in body;
+  const hasDeductionQtyField = "stockDeductionQty" in body;
+  const requestedInventoryId =
+    body.inventoryItemId === null || body.inventoryItemId === ""
+      ? null
+      : typeof body.inventoryItemId === "string"
+      ? body.inventoryItemId.trim() || null
+      : undefined;
+
+  if (hasInventoryField && requestedInventoryId === undefined) {
+    return NextResponse.json({ error: "Invalid inventory item selection." }, { status: 400 });
+  }
+
+  const parsedDeductionQty =
+    body.stockDeductionQty === undefined ||
+    body.stockDeductionQty === null ||
+    body.stockDeductionQty === ""
+      ? undefined
+      : Number(body.stockDeductionQty);
+
+  if (
+    parsedDeductionQty !== undefined &&
+    (!Number.isFinite(parsedDeductionQty) || parsedDeductionQty <= 0)
+  ) {
+    return NextResponse.json(
+      { error: "Stock deduction quantity must be greater than zero." },
+      { status: 400 }
+    );
+  }
+
+  const existing = await prisma.menuItem.findUnique({
     where: { id },
-    data: { name, price },
+    select: {
+      id: true,
+      recipe: { select: { id: true, ingredients: { select: { id: true } } } },
+    },
   });
-  return NextResponse.json({ id: item.id });
+  if (!existing) {
+    return NextResponse.json({ error: "Menu item not found." }, { status: 404 });
+  }
+
+  if (requestedInventoryId && existing.recipe) {
+    return NextResponse.json(
+      {
+        error:
+          "This menu item already uses a recipe. Delete its recipe in Inventory -> Recipes before linking direct stock.",
+      },
+      { status: 409 }
+    );
+  }
+
+  if (requestedInventoryId) {
+    const inv = await prisma.inventoryItem.findFirst({
+      where: { id: requestedInventoryId, isActive: true },
+      select: { id: true },
+    });
+    if (!inv) {
+      return NextResponse.json(
+        { error: "Selected inventory item was not found or is inactive." },
+        { status: 400 }
+      );
+    }
+  }
+
+  try {
+    const updateData: {
+      name?: string;
+      price?: number;
+      categoryId?: string;
+      inventoryItemId?: string | null;
+      stockDeductionQty?: number;
+    } = {
+      name,
+      price,
+      categoryId,
+    };
+
+    if (hasInventoryField) {
+      updateData.inventoryItemId = requestedInventoryId ?? null;
+      if (requestedInventoryId) {
+        updateData.stockDeductionQty = parsedDeductionQty ?? 1;
+      } else {
+        updateData.stockDeductionQty = 1;
+      }
+    } else if (hasDeductionQtyField && parsedDeductionQty !== undefined) {
+      updateData.stockDeductionQty = parsedDeductionQty;
+    }
+
+    const item = await prisma.menuItem.update({
+      where: { id },
+      data: updateData,
+    });
+    return NextResponse.json({ id: item.id });
+  } catch (error) {
+    if (!isMissingMenuItemStockSchemaError(error)) {
+      return NextResponse.json({ error: "Could not update menu item." }, { status: 400 });
+    }
+
+    const item = await prisma.$transaction(async (tx) => {
+      const updated = await tx.menuItem.update({
+        where: { id },
+        data: { name, price, categoryId },
+      });
+
+      if (hasInventoryField) {
+        if (requestedInventoryId) {
+          const qty = parsedDeductionQty ?? 1;
+          await tx.recipe.upsert({
+            where: { menuItemId: id },
+            create: {
+              menuItemId: id,
+              portions: 1,
+              ingredients: {
+                create: [{ inventoryItemId: requestedInventoryId, quantity: qty }],
+              },
+            },
+            update: {
+              portions: 1,
+              ingredients: {
+                deleteMany: {},
+                create: [{ inventoryItemId: requestedInventoryId, quantity: qty }],
+              },
+            },
+          });
+        } else if (existing.recipe && existing.recipe.ingredients.length <= 1) {
+          await tx.recipe.delete({ where: { id: existing.recipe.id } });
+        }
+      }
+
+      return updated;
+    });
+
+    return NextResponse.json({ id: item.id });
+  }
 }
 
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -42,8 +181,6 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
 
   const forbidden = requireRole(session, ROLE_GROUPS.MANAGEMENT);
   if (forbidden) return forbidden;
-
-   
 
   await prisma.menuItem.update({ where: { id }, data: { isActive: false } });
   return NextResponse.json({ ok: true });

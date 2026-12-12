@@ -3,10 +3,11 @@
 // so the recipe engine never has to guess at a conversion. These helpers
 // only handle turning that base-unit number into something readable.
 
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import type { CartLine } from "@/lib/restaurant";
 
 export type BaseUnit = "g" | "ml" | "pcs";
+export type MenuItemTrackingType = "recipe" | "direct" | "untracked";
 
 /** Human-friendly display of a base-unit quantity, e.g. 2000 "g" -> "2.0 kg". */
 export function formatQty(quantity: number, unit: string): string {
@@ -80,19 +81,145 @@ export function computeAvailablePortions(
   return { portions: Math.max(0, minPortions), limitingItem };
 }
 
+/**
+ * Direct-Stock Availability Engine: given a standalone item's current stock
+ * and how many base units each sale deducts (default 1 pcs, or e.g. 300 ml),
+ * compute how many whole units can be sold right now.
+ */
+export function computeDirectAvailableUnits(
+  currentStock: number,
+  deductionQty: number
+): number {
+  if (!Number.isFinite(deductionQty) || deductionQty <= 0) return 0;
+  if (!Number.isFinite(currentStock) || currentStock <= 0) return 0;
+  return Math.max(0, Math.floor((currentStock + 1e-9) / deductionQty));
+}
+
+export type MenuAvailabilityInput = {
+  inventoryItemId?: string | null;
+  stockDeductionQty?: Prisma.Decimal | number | null;
+  inventoryItem?: {
+    id: string;
+    name: string;
+    unit: string;
+    currentStock: Prisma.Decimal | number;
+    isActive?: boolean;
+  } | null;
+  recipe?: {
+    portions: number;
+    ingredients: {
+      inventoryItemId: string;
+      quantity: Prisma.Decimal | number;
+      inventoryItem: {
+        name: string;
+        unit: string;
+        currentStock: Prisma.Decimal | number;
+      };
+    }[];
+  } | null;
+};
+
+export function computeMenuItemAvailability(item: MenuAvailabilityInput): {
+  availablePortions: number | null;
+  trackingType: MenuItemTrackingType;
+  inventoryItemId: string | null;
+  inventoryItemName: string | null;
+  inventoryUnit: string | null;
+  stockDeductionQty: number | null;
+} {
+  if (item.recipe) {
+    const ingredients: IngredientLine[] = item.recipe.ingredients.map((ri) => ({
+      inventoryItemId: ri.inventoryItemId,
+      name: ri.inventoryItem.name,
+      unit: ri.inventoryItem.unit,
+      quantityPerBatch: Number(ri.quantity),
+      currentStock: Number(ri.inventoryItem.currentStock),
+    }));
+    const { portions } = computeAvailablePortions(ingredients, item.recipe.portions);
+    return {
+      availablePortions: portions,
+      trackingType: "recipe",
+      inventoryItemId: null,
+      inventoryItemName: null,
+      inventoryUnit: null,
+      stockDeductionQty: null,
+    };
+  }
+
+  if (item.inventoryItem) {
+    const deductionQty = Number(item.stockDeductionQty ?? 1);
+    const active = item.inventoryItem.isActive !== false;
+    const available = active
+      ? computeDirectAvailableUnits(Number(item.inventoryItem.currentStock), deductionQty)
+      : 0;
+
+    return {
+      availablePortions: available,
+      trackingType: "direct",
+      inventoryItemId: item.inventoryItem.id,
+      inventoryItemName: item.inventoryItem.name,
+      inventoryUnit: item.inventoryItem.unit,
+      stockDeductionQty: Number.isFinite(deductionQty) && deductionQty > 0 ? deductionQty : 1,
+    };
+  }
+
+  return {
+    availablePortions: null,
+    trackingType: "untracked",
+    inventoryItemId: null,
+    inventoryItemName: null,
+    inventoryUnit: null,
+    stockDeductionQty: null,
+  };
+}
+
+export function isMissingMenuItemStockSchemaError(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    return error.code === "P2021" || error.code === "P2022";
+  }
+  if (error instanceof Error) {
+    return (
+      error.message.includes("inventoryItemId") ||
+      error.message.includes("stockDeductionQty") ||
+      error.message.includes("MenuItem_inventoryItemId")
+    );
+  }
+  return false;
+}
+
 type TxClient = Prisma.TransactionClient;
 
+type StockLinkedMenuItemRow = {
+  id: string;
+  name: string;
+  inventoryItemId?: string | null;
+  stockDeductionQty?: Prisma.Decimal | number | null;
+  recipe: {
+    portions: number;
+    ingredients: {
+      inventoryItemId: string;
+      quantity: Prisma.Decimal | number;
+    }[];
+  } | null;
+};
+
+function roundStock2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
 /**
- * Deducts recipe ingredients for every cart line whose menu item has a
- * recipe attached. Items with no recipe are skipped -- treated as always
- * available (e.g. a bottled drink you haven't linked to inventory yet).
+ * Deducts inventory for every sold cart line:
+ * - Recipe-based dishes deduct each ingredient scaled by `quantity / recipe.portions`.
+ * - Standalone products (e.g. Soda, Del Monte) linked directly via
+ *   `MenuItem.inventoryItemId` deduct `stockDeductionQty * quantity`.
+ * - Untracked items (neither recipe nor direct inventory link) are skipped.
  *
  * Must be called INSIDE the same transaction as the folio/payment writes:
  * if stock is insufficient, this throws and the whole order rolls back
- * together -- never a paid order with no stock deducted, or a deduction
+ * together — never a paid order with no stock deducted, or a deduction
  * with no matching sale.
  */
-export async function deductRecipeStock(
+export async function deductOrderStock(
   tx: TxClient,
   lines: CartLine[],
   reference: string,
@@ -100,51 +227,125 @@ export async function deductRecipeStock(
 ): Promise<void> {
   const needed = new Map<string, number>(); // inventoryItemId -> base-unit quantity needed
 
-  const menuItemIds = [...new Set(lines.map((l) => l.menuItemId).filter((id): id is string => !!id))];
-  const recipes =
-    menuItemIds.length > 0
-      ? await tx.recipe.findMany({
-          where: { menuItemId: { in: menuItemIds } },
-          include: { ingredients: true },
-        })
-      : [];
-  const recipeByMenuItemId = new Map(recipes.map((r) => [r.menuItemId, r]));
+  const menuItemIds = [
+    ...new Set(lines.map((l) => l.menuItemId).filter((id): id is string => !!id)),
+  ];
+  if (menuItemIds.length === 0) return;
+
+  let menuItems: StockLinkedMenuItemRow[];
+  try {
+    menuItems = await tx.menuItem.findMany({
+      where: { id: { in: menuItemIds } },
+      select: {
+        id: true,
+        name: true,
+        inventoryItemId: true,
+        stockDeductionQty: true,
+        recipe: {
+          select: {
+            portions: true,
+            ingredients: {
+              select: {
+                inventoryItemId: true,
+                quantity: true,
+              },
+            },
+          },
+        },
+      },
+    });
+  } catch (error) {
+    if (!isMissingMenuItemStockSchemaError(error)) throw error;
+    const recipes = await tx.recipe.findMany({
+      where: { menuItemId: { in: menuItemIds } },
+      include: { ingredients: true },
+    });
+    menuItems = recipes.map((r) => ({
+      id: r.menuItemId,
+      name: lines.find((l) => l.menuItemId === r.menuItemId)?.name ?? "Menu item",
+      inventoryItemId: null,
+      stockDeductionQty: 1,
+      recipe: {
+        portions: r.portions,
+        ingredients: r.ingredients,
+      },
+    }));
+  }
+
+  const menuItemById = new Map(menuItems.map((m) => [m.id, m]));
 
   for (const line of lines) {
     if (!line.menuItemId) continue;
-    const recipe = recipeByMenuItemId.get(line.menuItemId);
-    if (!recipe) continue; // no recipe defined for this item -- nothing to deduct
+    const menuItem = menuItemById.get(line.menuItemId);
+    if (!menuItem) continue;
 
-    for (const ing of recipe.ingredients) {
-      const perPortion = Number(ing.quantity) / recipe.portions;
-      const total = perPortion * line.quantity;
-      needed.set(ing.inventoryItemId, (needed.get(ing.inventoryItemId) ?? 0) + total);
+    if (menuItem.recipe) {
+      if (menuItem.recipe.portions <= 0) {
+        throw new Error(`Recipe for "${menuItem.name}" has an invalid portion count.`);
+      }
+      for (const ing of menuItem.recipe.ingredients) {
+        const qty = Number(ing.quantity);
+        if (!Number.isFinite(qty) || qty <= 0) continue;
+        const perPortion = qty / menuItem.recipe.portions;
+        const total = perPortion * line.quantity;
+        needed.set(ing.inventoryItemId, (needed.get(ing.inventoryItemId) ?? 0) + total);
+      }
+      continue;
+    }
+
+    if (menuItem.inventoryItemId) {
+      const deductionQty = Number(menuItem.stockDeductionQty ?? 1);
+      if (!Number.isFinite(deductionQty) || deductionQty <= 0) {
+        throw new Error(
+          `Invalid stock deduction quantity configured for "${menuItem.name}".`
+        );
+      }
+      const total = deductionQty * line.quantity;
+      needed.set(
+        menuItem.inventoryItemId,
+        (needed.get(menuItem.inventoryItemId) ?? 0) + total
+      );
     }
   }
 
   if (needed.size === 0) return;
 
-  const items = await tx.inventoryItem.findMany({ where: { id: { in: [...needed.keys()] } } });
+  const items = await tx.inventoryItem.findMany({
+    where: { id: { in: [...needed.keys()] } },
+  });
   const itemById = new Map(items.map((i) => [i.id, i]));
 
   // Check everything first, before writing anything.
-  for (const [itemId, qty] of needed) {
+  for (const [itemId, rawQty] of needed) {
+    const qty = roundStock2(rawQty);
     const item = itemById.get(itemId);
-    if (!item) throw new Error("An ingredient used by this order no longer exists in inventory.");
-    if (Number(item.currentStock) < qty) {
+    if (!item) {
+      throw new Error("An inventory item used by this order no longer exists.");
+    }
+    if (item.isActive === false) {
+      throw new Error(`"${item.name}" is inactive in inventory and cannot be sold.`);
+    }
+    const current = Number(item.currentStock);
+    if (current + 1e-9 < qty) {
       throw new Error(
-        `Not enough "${item.name}" in stock to complete this order (need ${qty.toFixed(1)} ${item.unit}, have ${Number(item.currentStock).toFixed(1)} ${item.unit}).`
+        `Not enough "${item.name}" in stock to complete this order (need ${qty.toFixed(
+          qty % 1 === 0 ? 0 : 2
+        )} ${item.unit}, have ${current.toFixed(current % 1 === 0 ? 0 : 2)} ${item.unit}).`
       );
     }
   }
 
-  // Now apply.
-  for (const [itemId, qty] of needed) {
+  // Now apply all deductions and log stock movements atomically.
+  for (const [itemId, rawQty] of needed) {
+    const qty = roundStock2(rawQty);
     const item = itemById.get(itemId)!;
     const before = Number(item.currentStock);
-    const after = before - qty;
+    const after = Math.max(0, roundStock2(before - qty));
 
-    await tx.inventoryItem.update({ where: { id: itemId }, data: { currentStock: after } });
+    await tx.inventoryItem.update({
+      where: { id: itemId },
+      data: { currentStock: after },
+    });
     await tx.stockMovement.create({
       data: {
         inventoryItemId: itemId,
@@ -158,3 +359,5 @@ export async function deductRecipeStock(
     });
   }
 }
+
+export const deductRecipeStock = deductOrderStock;

@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { requireRole, ROLE_GROUPS } from "@/lib/authz";
 import { cartTotal, readCartRequest, resolveCartLines, round2 } from "@/lib/restaurant";
-import { deductRecipeStock } from "@/lib/inventory";
+import { deductOrderStock } from "@/lib/inventory";
 
 const WALK_IN_GUEST = "Walk-in Guest";
 
@@ -94,7 +94,7 @@ export async function POST(req: Request) {
           },
         });
 
-        await deductRecipeStock(tx, lines, `Sold to ${guest.fullName}`, session.user.id);
+        await deductOrderStock(tx, lines, `Sold to ${guest.fullName}`, session.user.id);
 
         return {
           guestName: guest.fullName,

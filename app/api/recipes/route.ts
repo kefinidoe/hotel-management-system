@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAuth, requireRole, ROLE_GROUPS } from "@/lib/authz";
-import { computeAvailablePortions } from "@/lib/inventory";
+import {
+  computeAvailablePortions,
+  isMissingMenuItemStockSchemaError,
+} from "@/lib/inventory";
 
 export async function GET() {
   const auth = await requireAuth();
@@ -80,13 +83,6 @@ export async function POST(req: Request) {
     );
   }
 
-  // `RecipeIngredient.quantity` is Decimal(10,2) with no CHECK constraint, and
-  // `computeAvailablePortions()` divides each ingredient by `portions`. A zero,
-  // negative or non-numeric value therefore poisons every availability
-  // calculation that reads this recipe: the dish shows as completely
-  // unavailable and the broken line gets named to staff as the bottleneck.
-  // `lib/inventory.ts` defends against this at read time, but rejecting it here
-  // keeps the bad data out of the database in the first place.
   const portionCount = Number(portions);
   if (!Number.isInteger(portionCount) || portionCount < 1) {
     return NextResponse.json(
@@ -102,6 +98,40 @@ export async function POST(req: Request) {
         { error: "Every ingredient needs a quantity greater than zero." },
         { status: 400 }
       );
+    }
+  }
+
+  try {
+    const existingMenuItem = await prisma.menuItem.findUnique({
+      where: { id: menuItemId },
+      select: {
+        id: true,
+        inventoryItemId: true,
+        inventoryItem: { select: { name: true } },
+      },
+    });
+
+    if (!existingMenuItem) {
+      return NextResponse.json({ error: "Menu item not found." }, { status: 404 });
+    }
+    if (existingMenuItem.inventoryItemId) {
+      return NextResponse.json(
+        {
+          error: `This menu item is already directly linked to "${
+            existingMenuItem.inventoryItem?.name ?? "an inventory item"
+          }". Unlink direct stock in Restaurant -> Manage Menu before creating a recipe.`,
+        },
+        { status: 409 }
+      );
+    }
+  } catch (error) {
+    if (!isMissingMenuItemStockSchemaError(error)) throw error;
+    const existingMenuItem = await prisma.menuItem.findUnique({
+      where: { id: menuItemId },
+      select: { id: true },
+    });
+    if (!existingMenuItem) {
+      return NextResponse.json({ error: "Menu item not found." }, { status: 404 });
     }
   }
 

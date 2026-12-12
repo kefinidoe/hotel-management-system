@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAuth, requireRole, ROLE_GROUPS } from "@/lib/authz";
+import { isMissingMenuItemStockSchemaError } from "@/lib/inventory";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -10,13 +11,61 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   const forbidden = requireRole(auth, ROLE_GROUPS.MANAGEMENT);
   if (forbidden) return forbidden;
 
-  const item = await prisma.inventoryItem.findUnique({
-    where: { id },
-    include: {
-      stockMovements: { orderBy: { createdAt: "desc" }, take: 50, include: { user: true } },
-      recipeIngredients: { include: { recipe: { include: { menuItem: true } } } },
-    },
-  });
+  let item: {
+    id: string;
+    sku: string;
+    name: string;
+    category: string;
+    unit: string;
+    currentStock: unknown;
+    reorderLevel: unknown;
+    costPerUnit: unknown;
+    supplier: string | null;
+    isActive: boolean;
+    stockMovements: Array<{
+      id: string;
+      type: string;
+      quantity: unknown;
+      beforeQty: unknown;
+      afterQty: unknown;
+      reference: string | null;
+      user: { name: string } | null;
+      createdAt: Date;
+    }>;
+    recipeIngredients: Array<{
+      quantity: unknown;
+      recipe: { portions: number; menuItem: { name: string } };
+    }>;
+    menuItems?: Array<{
+      id: string;
+      name: string;
+      stockDeductionQty: unknown;
+    }>;
+  } | null = null;
+
+  try {
+    item = await prisma.inventoryItem.findUnique({
+      where: { id },
+      include: {
+        stockMovements: { orderBy: { createdAt: "desc" }, take: 50, include: { user: true } },
+        recipeIngredients: { include: { recipe: { include: { menuItem: true } } } },
+        menuItems: {
+          where: { isActive: true },
+          select: { id: true, name: true, stockDeductionQty: true },
+        },
+      },
+    });
+  } catch (error) {
+    if (!isMissingMenuItemStockSchemaError(error)) throw error;
+    item = await prisma.inventoryItem.findUnique({
+      where: { id },
+      include: {
+        stockMovements: { orderBy: { createdAt: "desc" }, take: 50, include: { user: true } },
+        recipeIngredients: { include: { recipe: { include: { menuItem: true } } } },
+      },
+    });
+  }
+
   if (!item) return NextResponse.json({ error: "Item not found." }, { status: 404 });
 
   return NextResponse.json({
@@ -40,11 +89,18 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       userName: m.user?.name ?? null,
       createdAt: m.createdAt,
     })),
-    usedIn: item.recipeIngredients.map((ri) => ({
-      menuItemName: ri.recipe.menuItem.name,
-      quantity: Number(ri.quantity),
-      portions: ri.recipe.portions,
-    })),
+    usedIn: [
+      ...item.recipeIngredients.map((ri) => ({
+        menuItemName: ri.recipe.menuItem.name,
+        quantity: Number(ri.quantity),
+        portions: ri.recipe.portions,
+      })),
+      ...(item.menuItems ?? []).map((m) => ({
+        menuItemName: `${m.name} (Direct sale)`,
+        quantity: Number(m.stockDeductionQty),
+        portions: 1,
+      })),
+    ],
   });
 }
 
@@ -99,11 +155,6 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 }
 
 // Delete or deactivate, depending on whether real history exists.
-// A never-used item (no purchases, wastage, stock movements, or recipe
-// links) is genuinely deleted -- nothing to protect. Anything with real
-// history is deactivated instead: hidden from the active list, but every
-// past purchase/wastage/movement record that points at it stays intact
-// and still makes sense.
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const auth = await requireAuth();
@@ -115,14 +166,26 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   const item = await prisma.inventoryItem.findUnique({ where: { id } });
   if (!item) return NextResponse.json({ error: "Item not found." }, { status: 404 });
 
-  const [purchaseCount, wastageCount, movementCount, recipeCount] = await Promise.all([
-    prisma.purchase.count({ where: { inventoryItemId: id } }),
-    prisma.wastage.count({ where: { inventoryItemId: id } }),
-    prisma.stockMovement.count({ where: { inventoryItemId: id } }),
-    prisma.recipeIngredient.count({ where: { inventoryItemId: id } }),
-  ]);
+  const [purchaseCount, wastageCount, movementCount, recipeCount, menuItemCount] =
+    await Promise.all([
+      prisma.purchase.count({ where: { inventoryItemId: id } }),
+      prisma.wastage.count({ where: { inventoryItemId: id } }),
+      prisma.stockMovement.count({ where: { inventoryItemId: id } }),
+      prisma.recipeIngredient.count({ where: { inventoryItemId: id } }),
+      prisma.menuItem
+        .count({ where: { inventoryItemId: id } })
+        .catch((error) => {
+          if (isMissingMenuItemStockSchemaError(error)) return 0;
+          throw error;
+        }),
+    ]);
 
-  const hasHistory = purchaseCount > 0 || wastageCount > 0 || movementCount > 0 || recipeCount > 0;
+  const hasHistory =
+    purchaseCount > 0 ||
+    wastageCount > 0 ||
+    movementCount > 0 ||
+    recipeCount > 0 ||
+    menuItemCount > 0;
 
   if (!hasHistory) {
     await prisma.inventoryItem.delete({ where: { id } });
