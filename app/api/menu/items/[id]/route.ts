@@ -129,6 +129,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     const item = await prisma.menuItem.update({
       where: { id },
       data: updateData,
+      select: { id: true },
     });
     return NextResponse.json({ id: item.id });
   } catch (error) {
@@ -140,6 +141,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
       const updated = await tx.menuItem.update({
         where: { id },
         data: { name, price, categoryId },
+        select: { id: true },
       });
 
       if (hasInventoryField) {
@@ -182,6 +184,10 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   const forbidden = requireRole(session, ROLE_GROUPS.MANAGEMENT);
   if (forbidden) return forbidden;
 
-  await prisma.menuItem.update({ where: { id }, data: { isActive: false } });
+  await prisma.menuItem.update({
+    where: { id },
+    data: { isActive: false },
+    select: { id: true },
+  });
   return NextResponse.json({ ok: true });
 }

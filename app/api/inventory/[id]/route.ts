@@ -48,7 +48,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       where: { id },
       include: {
         stockMovements: { orderBy: { createdAt: "desc" }, take: 50, include: { user: true } },
-        recipeIngredients: { include: { recipe: { include: { menuItem: true } } } },
+        recipeIngredients: { include: { recipe: { select: { portions: true, menuItem: { select: { name: true } } } } } },
         menuItems: {
           where: { isActive: true },
           select: { id: true, name: true, stockDeductionQty: true },
@@ -61,7 +61,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       where: { id },
       include: {
         stockMovements: { orderBy: { createdAt: "desc" }, take: 50, include: { user: true } },
-        recipeIngredients: { include: { recipe: { include: { menuItem: true } } } },
+        recipeIngredients: { include: { recipe: { select: { portions: true, menuItem: { select: { name: true } } } } } },
       },
     });
   }

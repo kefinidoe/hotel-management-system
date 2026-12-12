@@ -17,11 +17,17 @@ export async function GET() {
   try {
     const categories = await prisma.menuCategory.findMany({
       relationLoadStrategy: "join",
-      include: {
+      select: {
+        id: true,
+        name: true,
         items: {
           where: { isActive: true },
           orderBy: { name: "asc" },
-          include: {
+          select: {
+            id: true,
+            name: true,
+            price: true,
+            stockDeductionQty: true,
             inventoryItem: {
               select: {
                 id: true,
@@ -32,8 +38,17 @@ export async function GET() {
               },
             },
             recipe: {
-              include: {
-                ingredients: { include: { inventoryItem: true } },
+              select: {
+                portions: true,
+                ingredients: {
+                  select: {
+                    inventoryItemId: true,
+                    quantity: true,
+                    inventoryItem: {
+                      select: { name: true, unit: true, currentStock: true },
+                    },
+                  },
+                },
               },
             },
           },
@@ -59,14 +74,28 @@ export async function GET() {
 
     const categories = await prisma.menuCategory.findMany({
       relationLoadStrategy: "join",
-      include: {
+      select: {
+        id: true,
+        name: true,
         items: {
           where: { isActive: true },
           orderBy: { name: "asc" },
-          include: {
+          select: {
+            id: true,
+            name: true,
+            price: true,
             recipe: {
-              include: {
-                ingredients: { include: { inventoryItem: true } },
+              select: {
+                portions: true,
+                ingredients: {
+                  select: {
+                    inventoryItemId: true,
+                    quantity: true,
+                    inventoryItem: {
+                      select: { name: true, unit: true, currentStock: true },
+                    },
+                  },
+                },
               },
             },
           },
@@ -144,6 +173,7 @@ export async function POST(req: Request) {
         inventoryItemId,
         stockDeductionQty: inventoryItemId ? deductionQty : 1,
       },
+      select: { id: true },
     });
     return NextResponse.json({ id: item.id }, { status: 201 });
   } catch (error) {
@@ -155,24 +185,34 @@ export async function POST(req: Request) {
     }
 
     // Fallback when migration has not been applied yet: create the menu item
+    // (explicitly selecting only `id` so RETURNING skips unmigrated columns)
     // and, if direct stock tracking was chosen, attach a 1-portion recipe.
-    const item = await prisma.$transaction(async (tx) => {
-      const created = await tx.menuItem.create({
-        data: { name, price, categoryId },
-      });
-      if (inventoryItemId) {
-        await tx.recipe.create({
-          data: {
-            menuItemId: created.id,
-            portions: 1,
-            ingredients: {
-              create: [{ inventoryItemId, quantity: deductionQty }],
-            },
-          },
+    try {
+      const item = await prisma.$transaction(async (tx) => {
+        const created = await tx.menuItem.create({
+          data: { name, price, categoryId },
+          select: { id: true },
         });
-      }
-      return created;
-    });
-    return NextResponse.json({ id: item.id }, { status: 201 });
+        if (inventoryItemId) {
+          await tx.recipe.create({
+            data: {
+              menuItemId: created.id,
+              portions: 1,
+              ingredients: {
+                create: [{ inventoryItemId, quantity: deductionQty }],
+              },
+            },
+            select: { id: true },
+          });
+        }
+        return created;
+      });
+      return NextResponse.json({ id: item.id }, { status: 201 });
+    } catch {
+      return NextResponse.json(
+        { error: "Could not create menu item. Check category and fields." },
+        { status: 400 }
+      );
+    }
   }
 }

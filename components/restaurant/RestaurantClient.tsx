@@ -17,6 +17,7 @@ import clsx from "clsx";
 import { hasRole, ROLE_GROUPS } from "@/lib/permissions";
 import { isRequiredMenuCategory } from "@/lib/menu-categories";
 import type { MenuItemTrackingType } from "@/lib/inventory";
+import { HOTEL_TIMEZONE } from "@/lib/dates";
 
 type MenuItem = {
   id: string;
@@ -541,8 +542,9 @@ export default function RestaurantClient({
                       {a.roomNumber ? `Room ${a.roomNumber} · ` : ""}
                       {a.guestName}
                     </p>
-                    <p className="text-xs text-text-muted tabular-nums">
-                      {new Date(a.createdAt).toLocaleTimeString([], {
+                    <p className="text-xs text-text-muted tabular-nums" suppressHydrationWarning>
+                      {new Date(a.createdAt).toLocaleTimeString("en-KE", {
+                        timeZone: HOTEL_TIMEZONE,
                         hour: "2-digit",
                         minute: "2-digit",
                       })}
@@ -840,7 +842,7 @@ function ManageMenuModal({
           />
 
           <div className="rounded-xl border border-border bg-bg/40 p-3 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-text-secondary">
                 Stock deduction on sale
               </span>
@@ -1104,7 +1106,7 @@ function ManageMenuModal({
                             </p>
                           ) : (
                             <div className="space-y-2 rounded-lg bg-bg/50 border border-border p-2.5">
-                              <div className="flex items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
                                 <span className="text-[11px] font-medium text-text-secondary">
                                   Direct Stock Link
                                 </span>

@@ -174,14 +174,17 @@ export function computeMenuItemAvailability(item: MenuAvailabilityInput): {
 }
 
 export function isMissingMenuItemStockSchemaError(error: unknown): boolean {
-  if (error instanceof Prisma.PrismaClientKnownRequestError) {
-    return error.code === "P2021" || error.code === "P2022";
+  if (error && typeof error === "object" && "code" in error) {
+    const code = String((error as { code?: unknown }).code ?? "");
+    if (code === "P2021" || code === "P2022") return true;
   }
   if (error instanceof Error) {
+    const msg = error.message.toLowerCase();
     return (
-      error.message.includes("inventoryItemId") ||
-      error.message.includes("stockDeductionQty") ||
-      error.message.includes("MenuItem_inventoryItemId")
+      msg.includes("inventoryitemid") ||
+      msg.includes("stockdeductionqty") ||
+      msg.includes("menuitem_inventoryitemid") ||
+      (msg.includes("does not exist") && msg.includes("menuitem"))
     );
   }
   return false;

@@ -15,7 +15,13 @@ export async function GET() {
 
   const recipes = await prisma.recipe.findMany({
     include: {
-      menuItem: { include: { category: true } },
+      menuItem: {
+        select: {
+          name: true,
+          price: true,
+          category: { select: { name: true } },
+        },
+      },
       ingredients: { include: { inventoryItem: true } },
     },
     orderBy: { createdAt: "asc" },
