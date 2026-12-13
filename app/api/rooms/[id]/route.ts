@@ -4,6 +4,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { requireRole, ROLE_GROUPS } from "@/lib/authz";
+import { syncHousekeepingTaskForRoom } from "@/lib/housekeeping";
 
 const ACTIVE_RESERVATION_STATUSES = ["PENDING", "CONFIRMED", "CHECKED_IN"] as const;
 
@@ -77,26 +78,34 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   }
 
   try {
-    const room = await prisma.room.update({
-      where: { id },
-      data: {
-        number,
-        floor:
-          body.floor === undefined
-            ? undefined
-            : typeof body.floor === "string"
-            ? body.floor.trim() || null
-            : null,
-        roomTypeId: typeof body.roomTypeId === "string" ? body.roomTypeId : undefined,
-        status,
-        notes:
-          body.notes === undefined
-            ? undefined
-            : typeof body.notes === "string"
-            ? body.notes.trim() || null
-            : null,
-      },
-      include: { roomType: true },
+    const room = await prisma.$transaction(async (tx) => {
+      const updated = await tx.room.update({
+        where: { id },
+        data: {
+          number,
+          floor:
+            body.floor === undefined
+              ? undefined
+              : typeof body.floor === "string"
+              ? body.floor.trim() || null
+              : null,
+          roomTypeId: typeof body.roomTypeId === "string" ? body.roomTypeId : undefined,
+          status,
+          notes:
+            body.notes === undefined
+              ? undefined
+              : typeof body.notes === "string"
+              ? body.notes.trim() || null
+              : null,
+        },
+        include: { roomType: true },
+      });
+      if (status) {
+        await syncHousekeepingTaskForRoom(tx, id, status, {
+          resetAssignee: status === "DIRTY" && existing.status !== "DIRTY",
+        });
+      }
+      return updated;
     });
     return NextResponse.json(room);
   } catch (error) {

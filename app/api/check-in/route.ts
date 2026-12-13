@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { requireRole, ROLE_GROUPS } from "@/lib/authz";
 import { rangesOverlap } from "@/lib/dates";
 import { blocksGuestPlacement, isBookableToday, ROOM_STATUS_LABELS } from "@/lib/room-status";
+import { syncHousekeepingTaskForRoom } from "@/lib/housekeeping";
 import {
   accommodationRequired,
   parseMoney,
@@ -281,6 +282,7 @@ export async function POST(req: Request) {
             where: { id: roomId },
             data: { status: "OCCUPIED" },
           });
+          await syncHousekeepingTaskForRoom(tx, roomId, "OCCUPIED");
         }
 
         return {

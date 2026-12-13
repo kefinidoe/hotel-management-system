@@ -4,6 +4,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { requireRole, ROLE_GROUPS } from "@/lib/authz";
+import { syncHousekeepingTaskForRoom } from "@/lib/housekeeping";
 
 const VALID_STATUSES = new Set<MaintenanceStatus>([
   "OPEN",
@@ -85,6 +86,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 
     if (status === "COMPLETED" && updated.roomId && existing.room?.status === "MAINTENANCE") {
       await tx.room.update({ where: { id: updated.roomId }, data: { status: "AVAILABLE" } });
+      await syncHousekeepingTaskForRoom(tx, updated.roomId, "AVAILABLE");
     }
 
     return updated;

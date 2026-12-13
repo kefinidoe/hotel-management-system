@@ -54,7 +54,7 @@ export default function HousekeepingClient({
     <div>
       <h1>Housekeeping</h1>
       <p className="text-text-secondary text-sm mt-1 mb-6">
-        Rooms move here automatically after checkout. Update status as cleaning progresses.
+        Rooms move here automatically after checkout and stay in sync with Rooms. Update status as cleaning progresses.
       </p>
 
       {error && (

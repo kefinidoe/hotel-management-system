@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { requireRole, ROLE_GROUPS } from "@/lib/authz";
 import { folioTotals } from "@/lib/billing";
 import { hasRole } from "@/lib/permissions";
+import { syncHousekeepingTaskForRoom } from "@/lib/housekeeping";
 
 class CheckOutError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -91,12 +92,8 @@ export async function POST(req: Request) {
             where: { id: reservationRoom.roomId },
             data: { status: "DIRTY" },
           });
-          await tx.housekeepingTask.create({
-            data: {
-              roomId: reservationRoom.roomId,
-              status: "NEEDS_CLEANING",
-              priority: "normal",
-            },
+          await syncHousekeepingTaskForRoom(tx, reservationRoom.roomId, "DIRTY", {
+            resetAssignee: true,
           });
         }
 

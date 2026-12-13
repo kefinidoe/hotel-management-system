@@ -365,11 +365,12 @@ function RoomDetailModal({
           roomTypeId: room.roomTypeId,
         }),
       });
-      if (!res.ok) throw new Error("Update failed");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not update room.");
       onSaved();
       onClose();
-    } catch {
-      onError("Could not update room.");
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Could not update room.");
     } finally {
       setLoading(false);
     }
