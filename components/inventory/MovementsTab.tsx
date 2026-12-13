@@ -1,5 +1,6 @@
 "use client";
 
+import { formatHotelDateTime } from "@/lib/dates";
 import { useEffect, useState } from "react";
 import { formatQty } from "@/lib/inventory";
 
@@ -51,7 +52,7 @@ export default function MovementsTab() {
           {movements?.map((m) => (
             <tr key={m.id} className="border-b border-border last:border-0">
               <td className="px-4 py-3 text-text-secondary whitespace-nowrap">
-                {new Date(m.createdAt).toLocaleString()}
+                <span suppressHydrationWarning>{formatHotelDateTime(m.createdAt)}</span>
               </td>
               <td className="px-4 py-3 font-medium">{m.itemName}</td>
               <td className="px-4 py-3">{TYPE_LABEL[m.type] ?? m.type}</td>

@@ -52,8 +52,11 @@ type Room = {
 
 const STATUS_CONFIG: Record<string, { icon: any; label: string; color: string; bg: string; ring: string }> = {
   AVAILABLE: { icon: BedDouble, label: "Available", color: "text-teal-600", bg: "bg-teal-50", ring: "ring-teal-500/20" },
+  RESERVED: { icon: Clock, label: "Reserved", color: "text-primary-600", bg: "bg-primary-50", ring: "ring-primary-500/20" },
   OCCUPIED: { icon: Clock, label: "Occupied", color: "text-gold-600", bg: "bg-gold-50", ring: "ring-gold-500/20" },
   DIRTY: { icon: Sparkles, label: "Needs Cleaning", color: "text-info", bg: "bg-info-bg", ring: "ring-info/20" },
+  CLEANING: { icon: Sparkles, label: "Cleaning", color: "text-warning", bg: "bg-warning-bg", ring: "ring-warning/20" },
+  READY: { icon: BedDouble, label: "Ready", color: "text-success", bg: "bg-success-bg", ring: "ring-success/20" },
   MAINTENANCE: { icon: Wrench, label: "Maintenance", color: "text-danger", bg: "bg-danger-bg", ring: "ring-danger/20" },
   OUT_OF_ORDER: { icon: Ban, label: "Out of Order", color: "text-text-muted", bg: "bg-bg", ring: "ring-border/40" },
 };

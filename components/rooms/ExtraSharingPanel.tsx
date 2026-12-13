@@ -1,5 +1,6 @@
 "use client";
 
+import { formatHotelDateTime } from "@/lib/dates";
 import { useCallback, useEffect, useState } from "react";
 import clsx from "clsx";
 import {
@@ -574,7 +575,7 @@ export default function ExtraSharingPanel({
                       </div>
                       <p className="text-[11px] text-text-secondary flex items-center gap-1">
                         <Clock size={11} />
-                        {new Date(charge.createdAt).toLocaleString()} · Recorded by{" "}
+                        <span suppressHydrationWarning>{formatHotelDateTime(charge.createdAt)}</span> · Recorded by{" "}
                         <span className="font-semibold text-navy-700">{charge.addedByName}</span>
                       </p>
                       {charge.notes && (
@@ -582,7 +583,7 @@ export default function ExtraSharingPanel({
                       )}
                       {isReversed && charge.reversedAt && (
                         <p className="text-[11px] text-rose-700">
-                          Reversed {new Date(charge.reversedAt).toLocaleString()} by{" "}
+                          Reversed <span suppressHydrationWarning>{formatHotelDateTime(charge.reversedAt)}</span> by{" "}
                           {charge.reversedByName ?? "Staff"}
                           {charge.reversalReason ? ` — ${charge.reversalReason}` : ""}
                         </p>

@@ -87,7 +87,7 @@ function money(value: number) {
 }
 
 function formatDateTime(iso: string) {
-  return new Date(iso).toLocaleString(undefined, {
+  return new Date(iso).toLocaleString("en-KE", {
     timeZone: HOTEL_TIMEZONE,
     month: "short",
     day: "numeric",
@@ -98,7 +98,7 @@ function formatDateTime(iso: string) {
 }
 
 function formatShortDate(iso: string) {
-  return new Date(iso).toLocaleDateString(undefined, {
+  return new Date(iso).toLocaleDateString("en-KE", {
     timeZone: HOTEL_TIMEZONE,
     month: "short",
     day: "numeric",

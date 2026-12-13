@@ -40,16 +40,32 @@ export async function POST(req: Request) {
   const forbidden = requireRole(session, ROLE_GROUPS.MAINTENANCE);
   if (forbidden) return forbidden;
 
-  const body = await req.json();
-  if (!body.title) {
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
+  }
+
+  const title = typeof body.title === "string" ? body.title.trim() : "";
+  if (!title) {
     return NextResponse.json({ error: "A ticket title is required." }, { status: 400 });
   }
 
-  const roomId = typeof body.roomId === "string" && body.roomId ? body.roomId : null;
+  const priority =
+    typeof body.priority === "string" && ["low", "normal", "high"].includes(body.priority)
+      ? body.priority
+      : "normal";
+  const description =
+    typeof body.description === "string" && body.description.trim()
+      ? body.description.trim()
+      : null;
+
+  const roomId = typeof body.roomId === "string" && body.roomId.trim() ? body.roomId.trim() : null;
   if (roomId) {
     const activeRoom = await prisma.room.findFirst({
       where: { id: roomId, isActive: true },
-      select: { id: true },
+      select: { id: true, number: true, status: true },
     });
     if (!activeRoom) {
       return NextResponse.json(
@@ -57,21 +73,24 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
+    if (body.takeOutOfService && activeRoom.status === "OCCUPIED") {
+      return NextResponse.json(
+        { error: `Room ${activeRoom.number} is currently occupied and cannot be taken out of service before checkout.` },
+        { status: 409 }
+      );
+    }
   }
 
-  const ticket = await prisma.maintenanceTicket.create({
-    data: {
-      title: body.title,
-      description: body.description || null,
-      priority: body.priority || "normal",
-      roomId,
-      status: "OPEN",
-    },
+  const ticket = await prisma.$transaction(async (tx) => {
+    const created = await tx.maintenanceTicket.create({
+      data: { title, description, priority, roomId, status: "OPEN" },
+    });
+
+    if (roomId && body.takeOutOfService) {
+      await tx.room.update({ where: { id: roomId }, data: { status: "MAINTENANCE" } });
+    }
+    return created;
   });
-
-  if (roomId && body.takeOutOfService) {
-    await prisma.room.update({ where: { id: roomId }, data: { status: "MAINTENANCE" } });
-  }
 
   return NextResponse.json(ticket, { status: 201 });
 }

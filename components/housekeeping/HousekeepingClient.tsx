@@ -33,7 +33,7 @@ export default function HousekeepingClient({
   const [error, setError] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
 
-  async function updateTask(id: string, data: Record<string, string>) {
+  async function updateTask(id: string, data: Record<string, string | null>) {
     setSavingId(id);
     setError(null);
     const res = await fetch(`/api/housekeeping/${id}`, {
@@ -83,7 +83,7 @@ export default function HousekeepingClient({
                     <select
                       value={task.assigneeId ?? ""}
                       disabled={savingId === task.id}
-                      onChange={(e) => updateTask(task.id, { assigneeId: e.target.value })}
+                      onChange={(e) => updateTask(task.id, { assigneeId: e.target.value || null })}
                       className="w-full mt-3 rounded-control border border-border px-2 py-1.5 text-xs"
                     >
                       <option value="">Unassigned</option>

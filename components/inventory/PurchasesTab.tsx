@@ -116,7 +116,9 @@ function RecordPurchaseModal({
   const [loading, setLoading] = useState(false);
 
   const item = inventoryItems.find((i) => i.id === inventoryItemId);
-  const totalCost = (Number(quantity) || 0) * (Number(unitCost) || 0);
+  const parsedQty = Number(quantity);
+  const parsedCost = Number(unitCost);
+  const totalCost = Number.isFinite(parsedQty) && Number.isFinite(parsedCost) && parsedQty > 0 && parsedCost >= 0 ? parsedQty * parsedCost : 0;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -182,11 +184,11 @@ function RecordPurchaseModal({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs text-text-secondary">Quantity {item ? `(${item.unit})` : ""}</label>
-              <input type="number" step="0.01" value={quantity} onChange={(e) => setQuantity(e.target.value)} required className="w-full rounded-control border border-border px-3 py-2 text-sm" />
+              <input type="number" min="0.01" step="0.0001" value={quantity} onChange={(e) => setQuantity(e.target.value)} required className="w-full rounded-control border border-border px-3 py-2 text-sm" />
             </div>
             <div>
               <label className="text-xs text-text-secondary">Unit Cost (KSh)</label>
-              <input type="number" step="0.01" value={unitCost} onChange={(e) => setUnitCost(e.target.value)} required className="w-full rounded-control border border-border px-3 py-2 text-sm" />
+              <input type="number" min="0" step="0.01" value={unitCost} onChange={(e) => setUnitCost(e.target.value)} required className="w-full rounded-control border border-border px-3 py-2 text-sm" />
             </div>
           </div>
           {totalCost > 0 && <p className="text-sm font-medium">Total: KSh {totalCost.toLocaleString()}</p>}

@@ -384,6 +384,14 @@ export async function deductOrderStock(
 
   if (needed.size === 0) return;
 
+  if (typeof (tx as { $queryRaw?: unknown }).$queryRaw === "function") {
+    await (
+      tx as unknown as {
+        $queryRaw: <T = unknown>(strings: TemplateStringsArray, ...values: unknown[]) => Promise<T>;
+      }
+    ).$queryRaw`SELECT pg_advisory_xact_lock(hashtext('axis-hotel-inventory'))::text AS locked`;
+  }
+
   const items = await tx.inventoryItem.findMany({
     where: { id: { in: [...needed.keys()] } },
   });

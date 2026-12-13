@@ -471,7 +471,7 @@ export async function buildReportsPdf(data: ReportExportData) {
       font: regular,
       color: gray,
     });
-    page.drawText(`Generated ${new Date().toLocaleString("en-KE")}`, {
+    page.drawText(`Generated ${new Date().toLocaleString("en-KE", { timeZone: HOTEL_TIMEZONE })}`, {
       x: 390,
       y: 746,
       size: 8,

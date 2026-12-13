@@ -23,7 +23,7 @@ import {
   STOCK_STATUS_LABEL,
   type StockStatus,
 } from "@/lib/inventory";
-import { HOTEL_TIMEZONE } from "@/lib/dates";
+import { HOTEL_TIMEZONE, formatHotelDateTime } from "@/lib/dates";
 import clsx from "clsx";
 
 type BookingRow = {
@@ -375,7 +375,7 @@ export default function ReportsClient({ initialData }: { initialData: ReportData
                   <tbody>
                     {data.restaurant.sales.map(s => (
                       <tr key={s.id}>
-                        <td className="text-xs text-text-muted">{new Date(s.createdAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</td>
+                        <td className="text-xs text-text-muted" suppressHydrationWarning>{formatHotelDateTime(s.createdAt)}</td>
                         <td className="font-bold text-navy-700">{s.itemName}</td>
                         <td>
                            <p className="text-xs font-medium">{s.guestName}</p>

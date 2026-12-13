@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client";
 import { createNotification } from "@/lib/notifications";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { rangesOverlap } from "@/lib/dates";
+import { hotelTodayIso, isoDay, rangesOverlap } from "@/lib/dates";
 import { requireRole, ROLE_GROUPS } from "@/lib/authz";
 import { accommodationRequired, parseMoney, stayNights } from "@/lib/billing";
 import { hasRole } from "@/lib/permissions";
@@ -74,7 +74,12 @@ export async function POST(req: Request) {
   const forbidden = requireRole(session, ROLE_GROUPS.GUEST_STAYS);
   if (forbidden) return forbidden;
 
-  const body = await req.json();
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
+  }
   const guestName = text(body.guestName);
   const guestPhone = text(body.guestPhone);
   const guestEmail = text(body.guestEmail);
@@ -99,8 +104,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Missing required reservation fields." }, { status: 400 });
   }
 
-  const checkIn = new Date(body.checkInDate);
-  const checkOut = new Date(body.checkOutDate);
+  const checkIn = new Date(String(body.checkInDate));
+  const checkOut = new Date(String(body.checkOutDate));
   if (!Number.isFinite(checkIn.getTime()) || !Number.isFinite(checkOut.getTime())) {
     return NextResponse.json({ error: "Enter valid check-in and check-out dates." }, { status: 400 });
   }
@@ -160,9 +165,7 @@ export async function POST(req: Request) {
         // A stay starting today needs a room that is fit to receive a guest.
         // For a future booking the status now says nothing about that date, so
         // that is left to the overlap check below.
-        const startOf = (date: Date) =>
-          new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-        if (startOf(checkIn) === startOf(new Date()) && blocksGuestPlacement(room.status)) {
+        if (isoDay(checkIn) === hotelTodayIso() && blocksGuestPlacement(room.status)) {
           throw new ReservationError(
             `Room ${room.number} is ${ROOM_STATUS_LABELS[room.status]}. Choose an available room.`
           );
@@ -264,12 +267,12 @@ export async function POST(req: Request) {
           },
         });
 
-        await createNotification("New Reservation", `Reservation ${reservation.code} created for ${guestName}`);
         return { id: reservation.id, code: reservation.code };
       },
       { timeout: 15_000 }
     );
 
+    await createNotification("New Reservation", `Reservation ${result.code} created for ${guestName}`);
     return NextResponse.json(result, { status: 201 });
   } catch (error) {
     if (error instanceof ReservationError) {

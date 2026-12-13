@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
-import { addDays, isoDay } from "@/lib/dates";
+import { hotelTodayIso, isoDay } from "@/lib/dates";
 import type { RoomStatus } from "@prisma/client";
 import {
   isBookableToday,
@@ -55,7 +55,7 @@ export default function CreateReservationModal({
   const [vehicleRegistration, setVehicleRegistration] = useState("");
   const [roomId, setRoomId] = useState(defaultRoomId);
   const [checkInDate, setCheckInDate] = useState(isoDay(defaultDate));
-  const [checkOutDate, setCheckOutDate] = useState(isoDay(addDays(defaultDate, 1)));
+  const [checkOutDate, setCheckOutDate] = useState(isoDay(new Date(defaultDate.getTime() + 86_400_000)));
   const [occupancy, setOccupancy] = useState<Occupancy>("SINGLE");
   const [mealPlan, setMealPlan] = useState<MealPlanCode>("BED_ONLY");
   const [adults, setAdults] = useState("1");
@@ -82,7 +82,7 @@ export default function CreateReservationModal({
 
   // Status is a "right now" fact, so it is enforced only when the stay starts
   // today -- a room being cleaned today says nothing about next month.
-  const startsToday = checkInDate === isoDay(new Date());
+  const startsToday = checkInDate === hotelTodayIso();
   const selectable = (candidate: Room) => !startsToday || isBookableToday(candidate.status);
   const selectedRoomBlocked = room ? startsToday && !isBookableToday(room.status) : false;
   const roomsForPicker = useMemo(

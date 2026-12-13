@@ -3,17 +3,17 @@ import { getStockStatus } from "@/lib/inventory";
 import InventoryClient from "@/components/inventory/InventoryClient";
 import { requirePageRole } from "@/lib/page-auth";
 import { ROLE_GROUPS } from "@/lib/permissions";
+import { hotelStartOfDay } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
 
 export default async function InventoryPage() {
   await requirePageRole(ROLE_GROUPS.MANAGEMENT);
 
-  const startOfToday = new Date();
-  startOfToday.setHours(0, 0, 0, 0);
+  const startOfToday = hotelStartOfDay();
 
   const [items, todaysMovements, todaysPurchases] = await Promise.all([
-    prisma.inventoryItem.findMany({ orderBy: { name: "asc" } }),
+    prisma.inventoryItem.findMany({ where: { isActive: true }, orderBy: { name: "asc" } }),
     prisma.stockMovement.findMany({
       where: { createdAt: { gte: startOfToday }, type: { in: ["MEAL_SALE", "WASTAGE"] } },
       include: { inventoryItem: true },

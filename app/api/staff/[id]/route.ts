@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { requireAuth, requireRole, ROLE_GROUPS } from "@/lib/authz";
+import type { RoleName } from "@prisma/client";
 import { passwordProblem } from "@/lib/password";
+import { isMissingExtraSharingSchemaError } from "@/lib/extra-sharing";
+
+const VALID_ROLES = new Set<RoleName>(ROLE_GROUPS.ALL_STAFF);
 
 // Edit a staff member's role, department, or active status. ADMIN only,
 // with two safety guards a real hotel system needs:
@@ -17,12 +21,26 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const forbidden = requireRole(auth, ROLE_GROUPS.STAFF_ADMIN);
   if (forbidden) return forbidden;
 
-  const body = await req.json();
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
+  }
+  const requestedRole =
+    body.role === undefined
+      ? undefined
+      : typeof body.role === "string" && VALID_ROLES.has(body.role as RoleName)
+      ? (body.role as RoleName)
+      : null;
+  if (requestedRole === null) {
+    return NextResponse.json({ error: "Invalid staff role." }, { status: 400 });
+  }
   const target = await prisma.user.findUnique({ where: { id } });
   if (!target) return NextResponse.json({ error: "Staff member not found." }, { status: 404 });
 
   const isSelf = target.id === auth.user.id;
-  const demotingFromAdmin = body.role !== undefined && body.role !== "ADMIN" && target.role === "ADMIN";
+  const demotingFromAdmin = requestedRole !== undefined && requestedRole !== "ADMIN" && target.role === "ADMIN";
   const deactivating = body.isActive === false;
 
   if (isSelf && (demotingFromAdmin || deactivating)) {
@@ -49,17 +67,23 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   // account). Use POST /api/profile/password for your own.
   let passwordHash: string | undefined;
   if (body.newPassword !== undefined) {
-    const problem = passwordProblem(body.newPassword);
+    const newPasswordStr = typeof body.newPassword === "string" ? body.newPassword : "";
+    const problem = passwordProblem(newPasswordStr);
     if (problem) return NextResponse.json({ error: problem }, { status: 400 });
-    passwordHash = await bcrypt.hash(body.newPassword, 10);
+    passwordHash = await bcrypt.hash(newPasswordStr, 10);
   }
 
   const updated = await prisma.user.update({
     where: { id },
     data: {
-      role: body.role ?? undefined,
-      department: body.department ?? undefined,
-      isActive: body.isActive ?? undefined,
+      role: requestedRole,
+      department:
+        body.department === undefined
+          ? undefined
+          : typeof body.department === "string"
+          ? body.department.trim() || null
+          : null,
+      isActive: typeof body.isActive === "boolean" ? body.isActive : undefined,
       passwordHash,
     },
   });
@@ -129,6 +153,7 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
     expenses,
     stockMovements,
     auditLogs,
+    extraSharing,
   ] = await Promise.all([
     prisma.reservation.count({ where: { createdById: target.id } }),
     prisma.payment.count({ where: { cashierId: target.id } }),
@@ -139,6 +164,10 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
     prisma.expense.count({ where: { requestedById: target.id } }),
     prisma.stockMovement.count({ where: { userId: target.id } }),
     prisma.auditLog.count({ where: { userId: target.id } }),
+    prisma.extraSharingCharge.count({ where: { addedById: target.id } }).catch((err) => {
+      if (isMissingExtraSharingSchemaError(err)) return 0;
+      throw err;
+    }),
   ]);
 
   const hasHistory =
@@ -150,7 +179,8 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
       wastages +
       expenses +
       stockMovements +
-      auditLogs >
+      auditLogs +
+      extraSharing >
     0;
 
   if (!hasHistory) {

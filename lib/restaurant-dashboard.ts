@@ -1,5 +1,6 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
+import { hotelStartOfDay } from "@/lib/dates";
 
 export type RestaurantOpenFolio = { id: string; label: string };
 export type RestaurantPaymentMethod = { id: string; name: string };
@@ -14,9 +15,7 @@ export type RestaurantActivityItem = {
 };
 
 function startOfToday() {
-  const date = new Date();
-  date.setHours(0, 0, 0, 0);
-  return date;
+  return hotelStartOfDay();
 }
 
 export async function getRestaurantOpenFolios(): Promise<RestaurantOpenFolio[]> {

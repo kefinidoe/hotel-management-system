@@ -88,6 +88,7 @@ export default function AddItemModal({
               <label className="text-xs text-text-secondary">Cost per {unit}</label>
               <input
                 type="number"
+                min="0"
                 step="0.01"
                 value={costPerUnit}
                 onChange={(e) => setCostPerUnit(e.target.value)}
@@ -101,7 +102,8 @@ export default function AddItemModal({
               <label className="text-xs text-text-secondary">Opening Stock ({unit})</label>
               <input
                 type="number"
-                step="0.01"
+                min="0"
+                step="0.0001"
                 value={currentStock}
                 onChange={(e) => setCurrentStock(e.target.value)}
                 className={inputClass()}
@@ -111,7 +113,8 @@ export default function AddItemModal({
               <label className="text-xs text-text-secondary">Reorder Level ({unit})</label>
               <input
                 type="number"
-                step="0.01"
+                min="0"
+                step="0.0001"
                 value={reorderLevel}
                 onChange={(e) => setReorderLevel(e.target.value)}
                 className={inputClass()}

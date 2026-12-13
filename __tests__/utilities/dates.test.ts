@@ -2,6 +2,14 @@ import { describe, it, expect } from "vitest";
 import {
   formatDisplayDate,
   HOTEL_TIMEZONE,
+  hotelTodayIso,
+  hotelStartOfDay,
+  hotelEndOfDay,
+  hotelStartOfMonth,
+  hotelHour,
+  hotelWeekDates,
+  getCheckoutDeadline,
+  isOverdue,
   startOfWeek,
   addDays,
   rangesOverlap,
@@ -84,5 +92,40 @@ describe("date arithmetic (existing behaviour)", () => {
     expect(monday.getMinutes()).toBe(0);
     // The Monday of the week containing 2026-10-07 is 2026-10-05.
     expect(monday.getDate()).toBe(5);
+  });
+});
+
+describe("hotel timezone boundaries (Africa/Nairobi)", () => {
+  it("computes today, day start/end, and month start in EAT across UTC midnight", () => {
+    // 2026-10-02 22:30 UTC == 2026-10-03 01:30 EAT
+    const afterMidnightEat = new Date("2026-10-02T22:30:00Z");
+    expect(hotelTodayIso(afterMidnightEat)).toBe("2026-10-03");
+    expect(hotelHour(afterMidnightEat)).toBe(1);
+    expect(hotelStartOfDay(afterMidnightEat).toISOString()).toBe("2026-10-02T21:00:00.000Z");
+    expect(hotelEndOfDay(afterMidnightEat).toISOString()).toBe("2026-10-03T21:00:00.000Z");
+
+    // 2026-09-30 21:15 UTC == 2026-10-01 00:15 EAT
+    const monthBoundaryEat = new Date("2026-09-30T21:15:00Z");
+    expect(hotelTodayIso(monthBoundaryEat)).toBe("2026-10-01");
+    expect(hotelStartOfMonth(monthBoundaryEat).toISOString()).toBe("2026-09-30T21:00:00.000Z");
+  });
+
+  it("computes Mon..Sun hotelWeekDates in Nakuru calendar days", () => {
+    // 2026-10-04 22:00 UTC is Monday 2026-10-05 01:00 EAT
+    const mondayNightShift = new Date("2026-10-04T22:00:00Z");
+    const days = hotelWeekDates(0, mondayNightShift);
+    expect(days).toHaveLength(7);
+    expect(days[0].toISOString()).toBe("2026-10-05T00:00:00.000Z");
+    expect(days[6].toISOString()).toBe("2026-10-11T00:00:00.000Z");
+  });
+
+  it("anchors checkout deadline to 10:00 EAT (07:00 UTC) and checks grace period", () => {
+    const deadline = getCheckoutDeadline("2026-10-03T00:00:00.000Z");
+    expect(deadline.toISOString()).toBe("2026-10-03T07:00:00.000Z");
+
+    // 10:29 EAT (07:29 UTC) is still within 30-min grace
+    expect(isOverdue("2026-10-03T00:00:00.000Z", 30, new Date("2026-10-03T07:29:00Z"))).toBe(false);
+    // 10:31 EAT (07:31 UTC) is overdue
+    expect(isOverdue("2026-10-03T00:00:00.000Z", 30, new Date("2026-10-03T07:31:00Z"))).toBe(true);
   });
 });

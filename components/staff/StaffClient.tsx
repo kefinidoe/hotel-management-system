@@ -1,5 +1,6 @@
 "use client";
 
+import { formatHotelDateTime } from "@/lib/dates";
 import { useState } from "react";
 import { KeyRound, Plus, Trash2, X } from "lucide-react";
 
@@ -172,7 +173,7 @@ export default function StaffClient({
                     )}
                   </td>
                   <td className="px-4 py-3 text-text-secondary">
-                    {s.lastLoginAt ? new Date(s.lastLoginAt).toLocaleString() : "Never"}
+                    <span suppressHydrationWarning>{s.lastLoginAt ? formatHotelDateTime(s.lastLoginAt) : "Never"}</span>
                   </td>
                   {isAdmin && (
                     <td className="px-4 py-3 text-right">

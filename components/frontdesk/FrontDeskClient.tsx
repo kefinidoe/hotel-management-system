@@ -1,5 +1,6 @@
 "use client";
 
+import { formatHotelTime } from "@/lib/dates";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -221,7 +222,7 @@ export default function FrontDeskClient({
                     : "bg-bg text-text-secondary border-border"
                 )}>
                   <AlertCircle size={14} className={r.isOverdue ? "text-danger" : "text-text-muted"} />
-                  {r.isOverdue ? "CHECKOUT OVERDUE" : `Checkout ends at ${new Date(r.checkoutDeadline).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}
+                  <span suppressHydrationWarning>{r.isOverdue ? "CHECKOUT OVERDUE" : `Checkout ends at ${formatHotelTime(r.checkoutDeadline)}`}</span>
                 </div>
               )}
 

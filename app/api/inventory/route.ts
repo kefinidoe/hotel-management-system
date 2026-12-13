@@ -48,8 +48,18 @@ export async function POST(req: Request) {
   const forbidden = requireRole(auth, ROLE_GROUPS.MANAGEMENT);
   if (forbidden) return forbidden;
 
-  const body = await req.json();
-  const { sku, name, category, unit, currentStock, reorderLevel, costPerUnit, supplier } = body;
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
+  }
+
+  const sku = typeof body.sku === "string" ? body.sku.trim() : "";
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  const category = typeof body.category === "string" ? body.category.trim() : "";
+  const unit = typeof body.unit === "string" ? body.unit.trim() : "";
+  const supplier = typeof body.supplier === "string" ? body.supplier.trim() : "";
 
   if (!sku || !name || !category || !unit) {
     return NextResponse.json(
@@ -61,7 +71,32 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Unit must be g, ml, or pcs." }, { status: 400 });
   }
 
-  const opening = Number(currentStock) || 0;
+  const opening =
+    body.currentStock === undefined || body.currentStock === null || body.currentStock === ""
+      ? 0
+      : Number(body.currentStock);
+  const parsedReorder =
+    body.reorderLevel === undefined || body.reorderLevel === null || body.reorderLevel === ""
+      ? 0
+      : Number(body.reorderLevel);
+  const parsedCost =
+    body.costPerUnit === undefined || body.costPerUnit === null || body.costPerUnit === ""
+      ? 0
+      : Number(body.costPerUnit);
+
+  if (
+    !Number.isFinite(opening) ||
+    opening < 0 ||
+    !Number.isFinite(parsedReorder) ||
+    parsedReorder < 0 ||
+    !Number.isFinite(parsedCost) ||
+    parsedCost < 0
+  ) {
+    return NextResponse.json(
+      { error: "Opening stock, reorder level, and unit cost must be non-negative numbers." },
+      { status: 400 }
+    );
+  }
 
   try {
     const item = await prisma.$transaction(async (tx) => {
@@ -72,8 +107,8 @@ export async function POST(req: Request) {
           category,
           unit,
           currentStock: opening,
-          reorderLevel: reorderLevel ?? 0,
-          costPerUnit: costPerUnit ?? 0,
+          reorderLevel: parsedReorder,
+          costPerUnit: parsedCost,
           supplier: supplier || null,
         },
       });

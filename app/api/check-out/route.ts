@@ -100,8 +100,7 @@ export async function POST(req: Request) {
           });
         }
 
-        await createNotification("Guest Checked Out", `Reservation ${reservation.code} checked out.`);
-        return { folioId: openFolio.id, ...totals };
+        return { folioId: openFolio.id, reservationCode: reservation.code, ...totals };
       },
       {
         isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
@@ -109,7 +108,9 @@ export async function POST(req: Request) {
       }
     );
 
-    return NextResponse.json({ ok: true, ...result });
+    await createNotification("Guest Checked Out", `Reservation ${result.reservationCode} checked out.`);
+    const { reservationCode: _code, ...payload } = result;
+    return NextResponse.json({ ok: true, ...payload });
   } catch (error) {
     if (error instanceof CheckOutError) {
       return NextResponse.json({ error: error.message }, { status: error.status });

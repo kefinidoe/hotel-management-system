@@ -17,6 +17,7 @@ import {
   computeExtraSharingTotal,
   ExtraSharingError,
   getExtraSharingRate,
+  isMissingExtraSharingSchemaError,
   parseAdditionalGuests,
   recordExtraSharingCharge,
 } from "@/lib/extra-sharing";
@@ -34,7 +35,12 @@ export async function POST(req: Request) {
   const forbidden = requireRole(session, ROLE_GROUPS.GUEST_STAYS);
   if (forbidden) return forbidden;
 
-  const body = await req.json();
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
+  }
   const reservationId = typeof body.reservationId === "string" ? body.reservationId.trim() : "";
   if (!reservationId) {
     return NextResponse.json({ error: "Reservation is required." }, { status: 400 });
@@ -80,6 +86,8 @@ export async function POST(req: Request) {
       : `checkin-${reservationId}`;
 
   try {
+    const configuredExtraRate =
+      extraSharingGuests > 0 ? await getExtraSharingRate(prisma) : 0;
     const result = await prisma.$transaction(
       async (tx) => {
         const reservation = await tx.reservation.findUnique({
@@ -172,7 +180,7 @@ export async function POST(req: Request) {
           );
         }
 
-        const extraRate = extraSharingGuests > 0 ? await getExtraSharingRate(tx) : 0;
+        const extraRate = configuredExtraRate;
         const extraSharingTotal =
           extraSharingGuests > 0 ? computeExtraSharingTotal(extraSharingGuests, extraRate) : 0;
         const required = roundMoney(baseRequired + extraSharingTotal);
@@ -275,15 +283,12 @@ export async function POST(req: Request) {
           });
         }
 
-        await createNotification(
-          "Guest Checked In",
-          `Reservation ${reservation.code} (${assignedRoom?.number || reservation.rooms[0].room.number}) checked in.${extraSharingGuests > 0 ? ` Includes +${extraSharingGuests} extra sharing guest(s) (KSh ${extraSharingTotal.toLocaleString()}).` : ""}`
-        );
         return {
           folioId: folio.id,
           required,
           paid: amountPaid,
           balance: roundMoney(required - amountPaid),
+          notificationBody: `Reservation ${reservation.code} (${assignedRoom?.number || reservation.rooms[0]?.room.number || "room"}) checked in.${extraSharingGuests > 0 ? ` Includes +${extraSharingGuests} extra sharing guest(s) (KSh ${extraSharingTotal.toLocaleString()}).` : ""}`,
         };
       },
       {
@@ -292,13 +297,21 @@ export async function POST(req: Request) {
       }
     );
 
-    return NextResponse.json({ ok: true, ...result }, { status: 201 });
+    await createNotification("Guest Checked In", result.notificationBody);
+    const { notificationBody: _unusedNotification, ...responsePayload } = result;
+    return NextResponse.json({ ok: true, ...responsePayload }, { status: 201 });
   } catch (error) {
     if (error instanceof CheckInError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
     if (error instanceof ExtraSharingError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    if (isMissingExtraSharingSchemaError(error)) {
+      return NextResponse.json(
+        { error: "Database schema migration for extra sharing has not been applied yet." },
+        { status: 503 }
+      );
     }
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
       return NextResponse.json(

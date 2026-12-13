@@ -4,7 +4,7 @@ import FrontDeskClient from "@/components/frontdesk/FrontDeskClient";
 import { requirePageRole } from "@/lib/page-auth";
 import { ROLE_GROUPS } from "@/lib/permissions";
 import { isBookableToday } from "@/lib/room-status";
-import { getCheckoutDeadline, isOverdue } from "@/lib/dates";
+import { getCheckoutDeadline, isOverdue, hotelStartOfDay, hotelEndOfDay } from "@/lib/dates";
 import {
   accommodationRequired,
   folioTotals,
@@ -35,18 +35,6 @@ const frontDeskInclude = {
 type FrontDeskReservation = Prisma.ReservationGetPayload<{
   include: typeof frontDeskInclude;
 }>;
-
-function startOfToday() {
-  const date = new Date();
-  date.setHours(0, 0, 0, 0);
-  return date;
-}
-
-function endOfToday() {
-  const date = startOfToday();
-  date.setDate(date.getDate() + 1);
-  return date;
-}
 
 function serializeReservation(
   reservation: FrontDeskReservation,
@@ -95,8 +83,8 @@ function serializeReservation(
 
 export default async function FrontDeskPage() {
   const session = await requirePageRole(ROLE_GROUPS.FRONT_DESK);
-  const todayStart = startOfToday();
-  const todayEnd = endOfToday();
+  const todayStart = hotelStartOfDay();
+  const todayEnd = hotelEndOfDay();
 
   const [reservations, rooms, extraSharingRate] = await Promise.all([
     prisma.reservation.findMany({

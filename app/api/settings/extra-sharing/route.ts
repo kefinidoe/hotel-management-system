@@ -47,8 +47,8 @@ export async function PUT(req: Request) {
       : "Management updated extra sharing rate";
 
   try {
+    const previousRate = await getExtraSharingRate(prisma);
     const result = await prisma.$transaction(async (tx) => {
-      const previousRate = await getExtraSharingRate(tx);
       const setting = await tx.hotelSetting.upsert({
         where: { key: EXTRA_SHARING_SETTING_KEY },
         update: {

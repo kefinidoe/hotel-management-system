@@ -12,6 +12,12 @@ const WASTAGE_REASONS = new Set<WastageReason>([
   "OTHER",
 ]);
 
+class WastageError extends Error {
+  constructor(message: string, readonly status = 400) {
+    super(message);
+  }
+}
+
 export async function GET() {
   const auth = await requireAuth();
   if (auth instanceof NextResponse) return auth;
@@ -46,10 +52,6 @@ export async function GET() {
   );
 }
 
-// Recording wastage decreases stock and logs a StockMovement, atomically.
-// The accountable person is separate from the manager who enters the record:
-// for example, a manager can record an egg broken by a chef without making
-// the manager appear responsible for the loss.
 export async function POST(req: Request) {
   const auth = await requireAuth();
   if (auth instanceof NextResponse) return auth;
@@ -57,7 +59,13 @@ export async function POST(req: Request) {
   const forbidden = requireRole(auth, ROLE_GROUPS.MANAGEMENT);
   if (forbidden) return forbidden;
 
-  const body = await req.json();
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
+  }
+
   const inventoryItemId =
     typeof body.inventoryItemId === "string" ? body.inventoryItemId.trim() : "";
   const quantity = Number(body.quantity);
@@ -122,59 +130,73 @@ export async function POST(req: Request) {
     );
   }
 
-  const item = await prisma.inventoryItem.findUnique({
-    where: { id: inventoryItemId },
-  });
-  if (!item) {
-    return NextResponse.json(
-      { error: "Inventory item not found." },
-      { status: 404 }
-    );
-  }
-
-  const before = Number(item.currentStock);
-  if (quantity > before) {
-    return NextResponse.json(
-      {
-        error: `Only ${before} ${item.unit} of "${item.name}" in stock — can't log wastage of ${quantity}. If the physical count is actually lower, use Adjust Stock instead.`,
-      },
-      { status: 400 }
-    );
-  }
-  const after = before - quantity;
   const savedDepartment = department || accountableDepartment || null;
 
-  const [wastage] = await prisma.$transaction([
-    prisma.wastage.create({
-      data: {
-        inventoryItemId,
-        quantity,
-        reason: reason as WastageReason,
-        department: savedDepartment,
-        recordedById: auth.user.id,
-        accountableUserId,
-        accountableName,
-      },
-    }),
-    prisma.inventoryItem.update({
-      where: { id: inventoryItemId },
-      data: { currentStock: after },
-    }),
-    prisma.stockMovement.create({
-      data: {
-        inventoryItemId,
-        type: "WASTAGE",
-        quantity: -quantity,
-        beforeQty: before,
-        afterQty: after,
-        reference: `Wastage: ${reason} — Accountable: ${accountableName}`,
-        userId: auth.user.id,
-      },
-    }),
-  ]);
+  try {
+    const wastage = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw<Array<{ locked: string }>>`
+        SELECT pg_advisory_xact_lock(hashtext('axis-hotel-inventory'))::text AS locked
+      `;
 
-  return NextResponse.json(
-    { ...wastage, accountableName },
-    { status: 201 }
-  );
+      const item = await tx.inventoryItem.findUnique({
+        where: { id: inventoryItemId },
+      });
+      if (!item) {
+        throw new WastageError("Inventory item not found.", 404);
+      }
+      if (!item.isActive) {
+        throw new WastageError("This inventory item is inactive.", 400);
+      }
+
+      const before = Number(item.currentStock);
+      if (quantity > before + 1e-9) {
+        throw new WastageError(
+          `Only ${before} ${item.unit} of "${item.name}" in stock — can't log wastage of ${quantity}. If the physical count is actually lower, use Adjust Stock instead.`,
+          400
+        );
+      }
+      const after = Math.max(0, Math.round((before - quantity) * 100) / 100);
+
+      const created = await tx.wastage.create({
+        data: {
+          inventoryItemId,
+          quantity,
+          reason: reason as WastageReason,
+          department: savedDepartment,
+          recordedById: auth.user.id,
+          accountableUserId,
+          accountableName,
+        },
+      });
+
+      await tx.inventoryItem.update({
+        where: { id: inventoryItemId },
+        data: { currentStock: after },
+      });
+
+      await tx.stockMovement.create({
+        data: {
+          inventoryItemId,
+          type: "WASTAGE",
+          quantity: -quantity,
+          beforeQty: before,
+          afterQty: after,
+          reference: `Wastage: ${reason} — Accountable: ${accountableName}`,
+          userId: auth.user.id,
+        },
+      });
+
+      return created;
+    });
+
+    return NextResponse.json(
+      { ...wastage, accountableName },
+      { status: 201 }
+    );
+  } catch (error) {
+    if (error instanceof WastageError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    return NextResponse.json({ error: "Could not record wastage." }, { status: 500 });
+  }
 }

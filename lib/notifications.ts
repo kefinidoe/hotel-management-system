@@ -1,5 +1,5 @@
 import { prisma } from "./prisma";
-import { getCheckoutDeadline, isoDay } from "./dates";
+import { formatHotelTime, getCheckoutDeadline, hotelHour, hotelTodayIso, isoDay } from "./dates";
 
 export async function createNotification(title: string, body?: string, uniqueKey?: string) {
   try {
@@ -27,7 +27,8 @@ export async function createNotification(title: string, body?: string, uniqueKey
  */
 export async function processCheckoutReminders() {
   const now = new Date();
-  const todayStr = isoDay(now);
+  const todayStr = hotelTodayIso(now);
+  const currentHour = hotelHour(now);
 
   // Find all guests currently checked in.
   const reservations = await prisma.reservation.findMany({
@@ -42,6 +43,7 @@ export async function processCheckoutReminders() {
     const checkoutDate = res.checkOutDate;
     const checkoutDayStr = isoDay(checkoutDate);
     const deadline = getCheckoutDeadline(checkoutDate);
+    const deadlineLabel = formatHotelTime(deadline);
     const roomNumbers = res.rooms.map((r) => r.room.number).join(", ");
     const guestInfo = `${res.guest.fullName} (Room ${roomNumbers})`;
 
@@ -51,16 +53,16 @@ export async function processCheckoutReminders() {
     if (now >= twentyFourHoursBefore && now < twentyTwoHoursBefore) {
       await createNotification(
         "Checkout Reminder: 24h",
-        `Guest ${guestInfo} is scheduled to checkout tomorrow at ${deadline.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`,
+        `Guest ${guestInfo} is scheduled to checkout tomorrow at ${deadlineLabel}.`,
         `24H:${res.id}:${checkoutDayStr}`
       );
     }
 
-    // 2. Checkout Day Reminder (at start of day)
-    if (checkoutDayStr === todayStr && now.getHours() >= 6 && now.getHours() < 8) {
+    // 2. Checkout Day Reminder (at start of day in Africa/Nairobi)
+    if (checkoutDayStr === todayStr && currentHour >= 6 && currentHour < 8) {
       await createNotification(
         "Checkout Today",
-        `Guest ${guestInfo} checkouts today at ${deadline.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`,
+        `Guest ${guestInfo} checkouts today at ${deadlineLabel}.`,
         `DAY:${res.id}:${checkoutDayStr}`
       );
     }
@@ -79,7 +81,7 @@ export async function processCheckoutReminders() {
     if (now >= overdueDeadline) {
       await createNotification(
         "Checkout OVERDUE",
-        `Guest ${guestInfo} is now 30+ minutes overdue for checkout. Scheduled: ${deadline.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`,
+        `Guest ${guestInfo} is now 30+ minutes overdue for checkout. Scheduled: ${deadlineLabel}.`,
         `OVERDUE:${res.id}:${checkoutDayStr}`
       );
     }

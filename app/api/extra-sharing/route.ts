@@ -125,9 +125,11 @@ export async function POST(req: Request) {
   }
 
   try {
+    const unitRate = await getExtraSharingRate(prisma);
     const result = await prisma.$transaction(
       async (tx) =>
         recordExtraSharingCharge(tx, {
+          unitRate,
           reservationId,
           roomId,
           folioId,

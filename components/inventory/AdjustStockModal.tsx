@@ -19,7 +19,8 @@ export default function AdjustStockModal({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const delta = Number(newQuantity) - item.currentStock;
+  const parsedNewQuantity = Number(newQuantity);
+  const delta = Number.isFinite(parsedNewQuantity) ? parsedNewQuantity - item.currentStock : 0;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -61,7 +62,9 @@ export default function AdjustStockModal({
             <label className="text-xs text-text-secondary">Physical Count / New Quantity ({item.unit})</label>
             <input
               type="number"
-              step="0.01"
+              min="0"
+              step="0.0001"
+              required
               value={newQuantity}
               onChange={(e) => setNewQuantity(e.target.value)}
               className="w-full rounded-control border border-border px-3 py-2 text-sm"

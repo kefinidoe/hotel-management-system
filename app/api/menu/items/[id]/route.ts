@@ -79,7 +79,8 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     return NextResponse.json({ error: "Menu item not found." }, { status: 404 });
   }
 
-  if (requestedInventoryId && existing.recipe) {
+  const supportsDirectStock = await hasMenuItemStockColumns(prisma);
+  if (requestedInventoryId && existing.recipe && (supportsDirectStock || existing.recipe.ingredients.length > 1)) {
     return NextResponse.json(
       {
         error:
@@ -101,8 +102,6 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
       );
     }
   }
-
-  const supportsDirectStock = await hasMenuItemStockColumns(prisma);
 
   try {
     if (supportsDirectStock) {
@@ -169,6 +168,11 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
         } else if (existing.recipe && existing.recipe.ingredients.length <= 1) {
           await tx.recipe.delete({ where: { id: existing.recipe.id } });
         }
+      } else if (hasDeductionQtyField && parsedDeductionQty !== undefined && existing.recipe && existing.recipe.ingredients.length === 1) {
+        await tx.recipeIngredient.update({
+          where: { id: existing.recipe.ingredients[0].id },
+          data: { quantity: parsedDeductionQty },
+        });
       }
 
       return updated;

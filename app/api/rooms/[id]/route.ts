@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, type RoomStatus } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
@@ -13,6 +13,17 @@ class RoomRemovalError extends Error {
   }
 }
 
+const VALID_ROOM_STATUSES = new Set<RoomStatus>([
+  "AVAILABLE",
+  "RESERVED",
+  "OCCUPIED",
+  "DIRTY",
+  "CLEANING",
+  "READY",
+  "MAINTENANCE",
+  "OUT_OF_ORDER",
+]);
+
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const session = await getServerSession(authOptions);
@@ -21,19 +32,79 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   const forbidden = requireRole(session, ROLE_GROUPS.MANAGEMENT);
   if (forbidden) return forbidden;
 
-  const body = await req.json();
-  const room = await prisma.room.update({
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
+  }
+
+  let status: RoomStatus | undefined;
+  if (body.status !== undefined) {
+    if (typeof body.status !== "string" || !VALID_ROOM_STATUSES.has(body.status as RoomStatus)) {
+      return NextResponse.json({ error: "Invalid room status." }, { status: 400 });
+    }
+    status = body.status as RoomStatus;
+  }
+
+  const number =
+    body.number === undefined ? undefined : typeof body.number === "string" ? body.number.trim() : "";
+  if (body.number !== undefined && !number) {
+    return NextResponse.json({ error: "Room number cannot be empty." }, { status: 400 });
+  }
+
+  const existing = await prisma.room.findUnique({
     where: { id },
-    data: {
-      number: body.number,
-      floor: body.floor ?? null,
-      roomTypeId: body.roomTypeId,
-      status: body.status,
-      notes: body.notes ?? null,
+    include: {
+      reservationRooms: {
+        where: { reservation: { status: "CHECKED_IN" } },
+        take: 1,
+        select: { reservation: { select: { code: true } } },
+      },
     },
-    include: { roomType: true },
   });
-  return NextResponse.json(room);
+  if (!existing) {
+    return NextResponse.json({ error: "Room not found." }, { status: 404 });
+  }
+
+  if (status && status !== "OCCUPIED" && existing.reservationRooms.length > 0) {
+    return NextResponse.json(
+      {
+        error: `Room ${existing.number} has an active checked-in stay (${existing.reservationRooms[0].reservation.code}). Check out the guest before changing room status.`,
+      },
+      { status: 409 }
+    );
+  }
+
+  try {
+    const room = await prisma.room.update({
+      where: { id },
+      data: {
+        number,
+        floor:
+          body.floor === undefined
+            ? undefined
+            : typeof body.floor === "string"
+            ? body.floor.trim() || null
+            : null,
+        roomTypeId: typeof body.roomTypeId === "string" ? body.roomTypeId : undefined,
+        status,
+        notes:
+          body.notes === undefined
+            ? undefined
+            : typeof body.notes === "string"
+            ? body.notes.trim() || null
+            : null,
+      },
+      include: { roomType: true },
+    });
+    return NextResponse.json(room);
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return NextResponse.json({ error: "Another room already has that number." }, { status: 409 });
+    }
+    return NextResponse.json({ error: "Could not update room." }, { status: 400 });
+  }
 }
 
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {

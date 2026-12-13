@@ -2,6 +2,7 @@ import { requirePageRole } from "@/lib/page-auth";
 import { ROLE_GROUPS } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import ExpensesClient from "@/components/expenses/ExpensesClient";
+import { hotelStartOfMonth } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
 
@@ -27,9 +28,7 @@ export default async function ExpensesPage() {
     createdAt: e.createdAt.toISOString(),
   }));
 
-  const startOfMonth = new Date();
-  startOfMonth.setDate(1);
-  startOfMonth.setHours(0, 0, 0, 0);
+  const startOfMonth = hotelStartOfMonth();
 
   const approvedThisMonth = initialExpenses
     .filter((e) => e.status === "APPROVED" && new Date(e.createdAt) >= startOfMonth)

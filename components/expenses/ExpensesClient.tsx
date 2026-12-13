@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Plus, X, Check, XCircle } from "lucide-react";
-import { formatDisplayDate } from "@/lib/dates";
+import { formatDisplayDate, hotelStartOfMonth } from "@/lib/dates";
 
 type Expense = {
   id: string;
@@ -30,8 +30,8 @@ const STATUS_LABEL: Record<Expense["status"], string> = {
 
 export default function ExpensesClient({
   initialExpenses,
-  approvedThisMonth,
-  pendingCount,
+  approvedThisMonth: _approvedThisMonth,
+  pendingCount: _pendingCount,
   currentUserRole,
 }: {
   initialExpenses: Expense[];
@@ -44,6 +44,11 @@ export default function ExpensesClient({
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const canApprove = currentUserRole === "ADMIN" || currentUserRole === "MANAGER";
+  const monthStart = hotelStartOfMonth();
+  const liveApprovedThisMonth = expenses
+    .filter((e) => e.status === "APPROVED" && new Date(e.createdAt) >= monthStart)
+    .reduce((sum, e) => sum + e.amount, 0);
+  const livePendingCount = expenses.filter((e) => e.status === "PENDING_APPROVAL").length;
 
   async function review(id: string, status: "APPROVED" | "REJECTED") {
     setBusyId(id);
@@ -78,11 +83,11 @@ export default function ExpensesClient({
       <div className="grid grid-cols-2 gap-4 mb-6 max-w-md">
         <div className="card">
           <p className="text-xs text-text-muted">Approved This Month</p>
-          <p className="text-xl font-semibold mt-1">KSh {approvedThisMonth.toLocaleString()}</p>
+          <p className="text-xl font-semibold mt-1">KSh {liveApprovedThisMonth.toLocaleString()}</p>
         </div>
         <div className="card">
           <p className="text-xs text-text-muted">Pending Approval</p>
-          <p className="text-xl font-semibold mt-1">{pendingCount}</p>
+          <p className="text-xl font-semibold mt-1">{livePendingCount}</p>
         </div>
       </div>
 

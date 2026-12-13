@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { ChevronLeft, ChevronRight, Plus, X } from "lucide-react";
 import clsx from "clsx";
 import type { RoleName } from "@prisma/client";
-import { startOfWeek, addDays, isoDay } from "@/lib/dates";
+import { hotelWeekDates, isoDay } from "@/lib/dates";
 import { hasRole, ROLE_GROUPS } from "@/lib/permissions";
 import type { RoomStatus } from "@prisma/client";
 import CreateReservationModal from "./CreateReservationModal";
@@ -52,16 +52,28 @@ export default function ReservationsClient({
   const [error, setError] = useState<string | null>(null);
   const [createFor, setCreateFor] = useState<{ roomId: string; date: Date } | null>(null);
 
-  const weekStart = startOfWeek(addDays(new Date(), weekOffset * 7));
-  const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
-  const weekEnd = addDays(weekStart, 7);
+  const days = hotelWeekDates(weekOffset);
+  const weekStart = days[0];
+  const weekEnd = new Date(weekStart.getTime() + 7 * 86_400_000);
 
   const load = useCallback(async () => {
     setLoading(true);
-    const res = await fetch(`/api/reservations?from=${isoDay(weekStart)}&to=${isoDay(weekEnd)}`);
-    const data = await res.json();
-    setReservations(data);
-    setLoading(false);
+    try {
+      const res = await fetch(`/api/reservations?from=${isoDay(weekStart)}&to=${isoDay(weekEnd)}`);
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !Array.isArray(data)) {
+        setError(data?.error || "Could not load reservations.");
+        setReservations([]);
+      } else {
+        setError(null);
+        setReservations(data);
+      }
+    } catch {
+      setError("Could not load reservations.");
+      setReservations([]);
+    } finally {
+      setLoading(false);
+    }
   }, [weekOffset]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -76,7 +88,7 @@ export default function ReservationsClient({
         const checkOut = new Date(r.checkOutDate);
         const startCol = Math.max(0, Math.round((checkIn.getTime() - weekStart.getTime()) / 86400000));
         const endCol = Math.min(7, Math.round((checkOut.getTime() - weekStart.getTime()) / 86400000));
-        return { reservation: r, startCol, span: Math.max(1, endCol - startCol) };
+        return { reservation: r, startCol, span: endCol - startCol };
       })
       .filter((b) => b.span > 0 && b.startCol < 7);
   }
@@ -87,8 +99,8 @@ export default function ReservationsClient({
     if (!raw) return;
     const { id, checkInDate, checkOutDate, originalStartCol } = JSON.parse(raw);
     const dayDelta = targetCol - originalStartCol;
-    const newCheckIn = addDays(new Date(checkInDate), dayDelta);
-    const newCheckOut = addDays(new Date(checkOutDate), dayDelta);
+    const newCheckIn = new Date(new Date(checkInDate).getTime() + dayDelta * 86_400_000);
+    const newCheckOut = new Date(new Date(checkOutDate).getTime() + dayDelta * 86_400_000);
 
     fetch(`/api/reservations/${id}`, {
       method: "PUT",
@@ -138,9 +150,9 @@ export default function ReservationsClient({
           <button onClick={() => setWeekOffset((w) => w - 1)} className="btn-secondary px-2">
             <ChevronLeft size={16} />
           </button>
-          <span className="text-sm font-medium w-40 text-center">
-            {weekStart.toLocaleDateString(undefined, { month: "short", day: "numeric" })} –{" "}
-            {addDays(weekStart, 6).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+          <span className="text-sm font-medium w-40 text-center" suppressHydrationWarning>
+            {weekStart.toLocaleDateString("en-KE", { timeZone: "UTC", month: "short", day: "numeric" })} –{" "}
+            {days[6].toLocaleDateString("en-KE", { timeZone: "UTC", month: "short", day: "numeric" })}
           </span>
           <button onClick={() => setWeekOffset((w) => w + 1)} className="btn-secondary px-2">
             <ChevronRight size={16} />
@@ -161,10 +173,10 @@ export default function ReservationsClient({
             <div className="p-3 text-xs font-medium text-text-muted uppercase">Room</div>
             {days.map((d) => (
               <div key={d.toISOString()} className="p-3 text-center border-l border-border">
-                <p className="text-xs text-text-muted uppercase">
-                  {d.toLocaleDateString(undefined, { weekday: "short" })}
+                <p className="text-xs text-text-muted uppercase" suppressHydrationWarning>
+                  {d.toLocaleDateString("en-KE", { timeZone: "UTC", weekday: "short" })}
                 </p>
-                <p className="text-sm font-medium">{d.getDate()}</p>
+                <p className="text-sm font-medium">{d.getUTCDate()}</p>
               </div>
             ))}
           </div>

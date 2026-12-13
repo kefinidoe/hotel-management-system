@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAuth, requireRole } from "@/lib/authz";
+import { isMissingExtraSharingSchemaError } from "@/lib/extra-sharing";
 
 export async function POST() {
   const session = await requireAuth();
@@ -19,7 +20,12 @@ export async function POST() {
   }
 
   const deletedPayments = await prisma.payment.deleteMany({});
-  const deletedExtraSharing = await prisma.extraSharingCharge.deleteMany({});
+  let deletedExtraSharing = { count: 0 };
+  try {
+    deletedExtraSharing = await prisma.extraSharingCharge.deleteMany({});
+  } catch (error) {
+    if (!isMissingExtraSharingSchemaError(error)) throw error;
+  }
   const deletedFolioItems = await prisma.folioItem.deleteMany({});
   const deletedOrderItems = await prisma.orderItem.deleteMany({});
   const deletedOrders = await prisma.order.deleteMany({});

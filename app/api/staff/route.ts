@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
+import type { RoleName } from "@prisma/client";
 import { requireAuth, requireRole, ROLE_GROUPS } from "@/lib/authz";
+
+const VALID_ROLES = new Set<RoleName>(ROLE_GROUPS.ALL_STAFF);
 
 // Same endpoint, two shapes: everyone logged in gets the lightweight list
 // (used for assignee dropdowns in Housekeeping/Maintenance/etc). Only an
@@ -45,7 +48,12 @@ export async function POST(req: Request) {
   const forbidden = requireRole(auth, ROLE_GROUPS.STAFF_ADMIN);
   if (forbidden) return forbidden;
 
-  const body = await req.json();
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
+  }
   const { name, email, password, role, department, phone } = body as {
     name: string;
     email: string;
@@ -55,24 +63,29 @@ export async function POST(req: Request) {
     phone?: string;
   };
 
-  if (!name || !email || !password || !role) {
+  const cleanName = typeof name === "string" ? name.trim() : "";
+  const cleanEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+  if (!cleanName || !cleanEmail || typeof password !== "string" || !role) {
     return NextResponse.json(
       { error: "Name, email, password, and role are required." },
       { status: 400 }
     );
   }
+  if (!VALID_ROLES.has(role as RoleName)) {
+    return NextResponse.json({ error: "Invalid staff role." }, { status: 400 });
+  }
   if (password.length < 8) {
     return NextResponse.json({ error: "Password must be at least 8 characters." }, { status: 400 });
   }
 
-  const existing = await prisma.user.findUnique({ where: { email } });
+  const existing = await prisma.user.findFirst({ where: { email: { equals: cleanEmail, mode: "insensitive" } } });
   if (existing) {
     return NextResponse.json({ error: "An account with that email already exists." }, { status: 409 });
   }
 
   const passwordHash = await bcrypt.hash(password, 10);
   const user = await prisma.user.create({
-    data: { name, email, passwordHash, role: role as any, department: department || null, phone: phone || null },
+    data: { name: cleanName, email: cleanEmail, passwordHash, role: role as RoleName, department: department || null, phone: phone || null },
   });
 
   return NextResponse.json({ id: user.id, name: user.name, email: user.email }, { status: 201 });

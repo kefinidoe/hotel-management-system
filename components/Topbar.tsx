@@ -1,5 +1,6 @@
 "use client";
 
+import { formatHotelTime } from "@/lib/dates";
 import { useState, useEffect, useRef } from "react";
 import { Bell, HelpCircle, KeyRound, LogOut, CheckCheck, User, Settings } from "lucide-react";
 import { signOut } from "next-auth/react";
@@ -151,7 +152,7 @@ export default function Topbar({
                             {n.body && <p className="text-xs text-text-secondary leading-relaxed line-clamp-2 pr-2">{n.body}</p>}
                             <p className="text-[10px] text-text-muted mt-1 font-bold uppercase tracking-wider flex items-center gap-1.5">
                               <span className="w-1 h-1 rounded-full bg-border" />
-                              {new Date(n.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                              <span suppressHydrationWarning>{formatHotelTime(n.createdAt)}</span>
                             </p>
                           </div>
                         </div>

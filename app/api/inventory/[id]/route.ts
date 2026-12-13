@@ -115,41 +115,102 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const forbidden = requireRole(auth, ROLE_GROUPS.MANAGEMENT);
   if (forbidden) return forbidden;
 
-  const body = await req.json();
-  const item = await prisma.inventoryItem.findUnique({ where: { id } });
-  if (!item) return NextResponse.json({ error: "Item not found." }, { status: 404 });
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
+  }
 
   if (body.newQuantity !== undefined) {
-    const before = Number(item.currentStock);
-    const after = Number(body.newQuantity);
-    const delta = after - before;
+    const after =
+      body.newQuantity === null || body.newQuantity === "" ? NaN : Number(body.newQuantity);
+    if (!Number.isFinite(after) || after < 0) {
+      return NextResponse.json(
+        { error: "New stock quantity must be zero or greater." },
+        { status: 400 }
+      );
+    }
+    const reason =
+      typeof body.reason === "string" && body.reason.trim()
+        ? body.reason.trim().slice(0, 200)
+        : "Manual adjustment";
 
-    const [, movement] = await prisma.$transaction([
-      prisma.inventoryItem.update({ where: { id: item.id }, data: { currentStock: after } }),
-      prisma.stockMovement.create({
+    const result = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw<Array<{ locked: string }>>`
+        SELECT pg_advisory_xact_lock(hashtext('axis-hotel-inventory'))::text AS locked
+      `;
+
+      const item = await tx.inventoryItem.findUnique({ where: { id } });
+      if (!item) return null;
+
+      const before = Number(item.currentStock);
+      const roundedAfter = Math.round(after * 100) / 100;
+      const delta = Math.round((roundedAfter - before) * 100) / 100;
+
+      await tx.inventoryItem.update({
+        where: { id: item.id },
+        data: { currentStock: roundedAfter },
+      });
+      const movement = await tx.stockMovement.create({
         data: {
           inventoryItemId: item.id,
           type: "ADJUSTMENT",
           quantity: delta,
           beforeQty: before,
-          afterQty: after,
-          reference: body.reason || "Manual adjustment",
+          afterQty: roundedAfter,
+          reference: reason,
           userId: auth.user.id,
         },
-      }),
-    ]);
-    return NextResponse.json({ ok: true, movement });
+      });
+      return movement;
+    });
+
+    if (!result) return NextResponse.json({ error: "Item not found." }, { status: 404 });
+    return NextResponse.json({ ok: true, movement: result });
+  }
+
+  const item = await prisma.inventoryItem.findUnique({ where: { id } });
+  if (!item) return NextResponse.json({ error: "Item not found." }, { status: 404 });
+
+  const name =
+    body.name === undefined ? undefined : typeof body.name === "string" ? body.name.trim() : "";
+  const category =
+    body.category === undefined
+      ? undefined
+      : typeof body.category === "string"
+      ? body.category.trim()
+      : "";
+  if (body.name !== undefined && !name) {
+    return NextResponse.json({ error: "Item name cannot be empty." }, { status: 400 });
+  }
+  if (body.category !== undefined && !category) {
+    return NextResponse.json({ error: "Category cannot be empty." }, { status: 400 });
+  }
+
+  const reorderLevel = body.reorderLevel === undefined ? undefined : Number(body.reorderLevel);
+  if (reorderLevel !== undefined && (!Number.isFinite(reorderLevel) || reorderLevel < 0)) {
+    return NextResponse.json({ error: "Reorder level must be zero or greater." }, { status: 400 });
+  }
+  const costPerUnit = body.costPerUnit === undefined ? undefined : Number(body.costPerUnit);
+  if (costPerUnit !== undefined && (!Number.isFinite(costPerUnit) || costPerUnit < 0)) {
+    return NextResponse.json({ error: "Cost per unit must be zero or greater." }, { status: 400 });
   }
 
   const updated = await prisma.inventoryItem.update({
     where: { id: item.id },
     data: {
-      name: body.name ?? undefined,
-      category: body.category ?? undefined,
-      reorderLevel: body.reorderLevel ?? undefined,
-      costPerUnit: body.costPerUnit ?? undefined,
-      supplier: body.supplier ?? undefined,
-      isActive: body.isActive ?? undefined,
+      name,
+      category,
+      reorderLevel,
+      costPerUnit,
+      supplier:
+        body.supplier === undefined
+          ? undefined
+          : typeof body.supplier === "string"
+          ? body.supplier.trim() || null
+          : null,
+      isActive: typeof body.isActive === "boolean" ? body.isActive : undefined,
     },
   });
   return NextResponse.json(updated);
